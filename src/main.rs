@@ -3,13 +3,17 @@
 //! ```text
 //! main ─► run() ─► loop { draw → wait for a key or the next sample → apply }
 //!              ├── app    State: the samples, the selection, the focus
+//!              ├── sample Reads the machine and keeps the history
 //!              ├── ui     State → ratatui frame
 //!              └── theme  The Rose Pine palette
 //! ```
 
 mod app;
+mod sample;
 mod theme;
 mod ui;
+
+use std::time::Instant;
 
 use crossterm::event::{self, Event, KeyEventKind};
 
@@ -22,6 +26,9 @@ fn main() {
 
 /// Opens the alternate screen, runs the loop, and restores the terminal on every exit.
 fn run() -> std::io::Result<()> {
+    // The sampler starts before the terminal opens, so its error prints on a normal screen.
+    let mut sampler = sample::Sampler::new()
+        .map_err(|e| std::io::Error::other(format!("cannot read the system: {e}")))?;
     // try_init can fail after it has turned raw mode on, so its error path restores too.
     let mut terminal = match ratatui::try_init() {
         Ok(terminal) => terminal,
@@ -36,9 +43,10 @@ fn run() -> std::io::Result<()> {
     let result = (|| -> std::io::Result<()> {
         let host = sysinfo::System::host_name().unwrap_or_else(|_| "localhost".into());
         let mut app = app::App::new(host);
+        let mut next = Instant::now() + app::TICK;
         loop {
             terminal.draw(|frame| ui::draw(frame, &app))?;
-            if event::poll(app::TICK)?
+            if event::poll(next.saturating_duration_since(Instant::now()))?
                 && let Event::Key(key) = event::read()?
                 && key.kind == KeyEventKind::Press
             {
@@ -46,6 +54,10 @@ fn run() -> std::io::Result<()> {
             }
             if app.should_quit {
                 return Ok(());
+            }
+            if Instant::now() >= next {
+                app.apply(sampler.read());
+                next += app::TICK;
             }
         }
     })();

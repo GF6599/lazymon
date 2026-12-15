@@ -80,12 +80,28 @@ fn right(segments: &[Segment]) -> Line<'static> {
 
 pub fn top(frame: &mut Frame, area: Rect, app: &App) {
     let row = Rect { height: 1, ..area };
-    let mark = left(&[
+    let mut marks = vec![
         Segment::new("{lazytop}", theme::BASE, theme::IRIS).bold(),
         Segment::new(app.host.clone(), theme::TEXT, theme::OVERLAY),
-    ]);
-    let status =
-        right(&[Segment::new(format!("{}ms", TICK.as_millis()), theme::BASE, theme::FOAM).bold()]);
+    ];
+    if let Some(seconds) = app.uptime {
+        marks.push(Segment::new(
+            format!("up {}", uptime(seconds)),
+            theme::SUBTLE,
+            theme::HL_MED,
+        ));
+    }
+    let mark = left(&marks);
+    let mut states = Vec::new();
+    if let Some([one, five, fifteen]) = app.load {
+        states.push(Segment::new(
+            format!("load {one:.2} {five:.2} {fifteen:.2}"),
+            theme::SUBTLE,
+            theme::HL_MED,
+        ));
+    }
+    states.push(Segment::new(format!("{}ms", TICK.as_millis()), theme::BASE, theme::FOAM).bold());
+    let status = right(&states);
     let status_width = u16::try_from(status.width()).unwrap_or(u16::MAX);
     frame.render_widget(mark, row);
     if status_width + 20 <= row.width {
@@ -96,6 +112,14 @@ pub fn top(frame: &mut Frame, area: Rect, app: &App) {
         };
         frame.render_widget(status, at);
     }
+}
+
+/// Seconds as days, hours and minutes, such as `1d 2h 3m`.
+fn uptime(seconds: u64) -> String {
+    let days = seconds / 86_400;
+    let hours = seconds % 86_400 / 3_600;
+    let minutes = seconds % 3_600 / 60;
+    format!("{days}d {hours}h {minutes}m")
 }
 
 pub fn keys(frame: &mut Frame, area: Rect) {

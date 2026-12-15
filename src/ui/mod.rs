@@ -46,6 +46,31 @@ pub(crate) mod tests {
         assert!(top.contains("test-host"), "{top}");
     }
 
+    pub fn reading(uptime: Option<u64>, load: Option<[f64; 3]>) -> crate::sample::Reading {
+        crate::sample::Reading {
+            sample: crate::sample::Sample {
+                cores: vec![10.0, 20.0],
+                cpu: 15.0,
+                mem_used: 4 << 30,
+                mem_total: 16 << 30,
+                swap_used: 0,
+                swap_total: 1 << 30,
+            },
+            processes: Vec::new(),
+            uptime,
+            load,
+        }
+    }
+
+    #[test]
+    fn the_top_row_shows_the_uptime_and_the_load_of_the_last_reading() {
+        let mut app = App::new("test-host".into());
+        app.apply(reading(Some(93_780), Some([1.0, 2.5, 3.25])));
+        let top = row(&render(&app, 120, 24), 0);
+        assert!(top.contains("up 1d 2h 3m"), "{top}");
+        assert!(top.contains("load 1.00 2.50 3.25"), "{top}");
+    }
+
     #[test]
     fn the_bottom_row_lists_the_quit_key() {
         let buffer = render(&App::new("test-host".into()), 80, 24);

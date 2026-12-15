@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::sample::{HISTORY, History, Process, Reading};
+
 /// How often the monitor takes a sample and redraws.
 pub const TICK: Duration = Duration::from_millis(500);
 
@@ -11,6 +13,12 @@ pub const TICK: Duration = Duration::from_millis(500);
 pub struct App {
     pub host: String,
     pub should_quit: bool,
+    pub history: History,
+    pub processes: Vec<Process>,
+    /// Seconds since boot, from the last reading.
+    pub uptime: Option<u64>,
+    /// The 1, 5 and 15 minute load averages, from the last reading.
+    pub load: Option<[f64; 3]>,
 }
 
 impl App {
@@ -18,7 +26,18 @@ impl App {
         Self {
             host,
             should_quit: false,
+            history: History::new(HISTORY),
+            processes: Vec::new(),
+            uptime: None,
+            load: None,
         }
+    }
+
+    pub fn apply(&mut self, reading: Reading) {
+        self.history.push(reading.sample);
+        self.processes = reading.processes;
+        self.uptime = reading.uptime;
+        self.load = reading.load;
     }
 
     pub fn on_key(&mut self, key: KeyEvent) {
