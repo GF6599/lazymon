@@ -67,7 +67,6 @@ impl History {
         self.samples.push_back(sample);
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "the cpu panel reads it next"))]
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Sample> + ExactSizeIterator {
         self.samples.iter()
     }
@@ -77,6 +76,7 @@ impl History {
 pub struct Sampler {
     system: System,
     users: Users,
+    cpu_name: String,
 }
 
 impl Sampler {
@@ -84,10 +84,20 @@ impl Sampler {
     pub fn new() -> Result<Self, sysinfo::Error> {
         let mut system = System::new()?;
         system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
+        let cpu_name = system
+            .cpus()
+            .first()
+            .map(|cpu| cpu.brand().trim().to_owned())
+            .unwrap_or_default();
         Ok(Self {
             system,
             users: Users::new_with_refreshed_list()?,
+            cpu_name,
         })
+    }
+
+    pub fn cpu_name(&self) -> &str {
+        &self.cpu_name
     }
 
     pub fn read(&mut self) -> Reading {
@@ -183,6 +193,11 @@ mod tests {
         assert!(me.memory > 0);
         assert!(me.parent.is_some());
         assert!(!me.user.is_empty());
+    }
+
+    #[test]
+    fn the_sampler_names_the_cpu() {
+        assert!(!Sampler::new().unwrap().cpu_name().is_empty());
     }
 
     #[test]

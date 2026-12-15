@@ -12,6 +12,8 @@ pub const TICK: Duration = Duration::from_millis(500);
 #[derive(Debug)]
 pub struct App {
     pub host: String,
+    /// The brand of the CPU, such as `Apple M4 Pro`.
+    pub cpu_name: String,
     pub should_quit: bool,
     pub history: History,
     pub processes: Vec<Process>,
@@ -25,6 +27,7 @@ impl App {
     pub fn new(host: String) -> Self {
         Self {
             host,
+            cpu_name: String::new(),
             should_quit: false,
             history: History::new(HISTORY),
             processes: Vec::new(),

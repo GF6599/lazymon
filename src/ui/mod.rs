@@ -1,8 +1,11 @@
 //! Draws the monitor from the state in [`App`].
 
 mod chrome;
+mod cpu;
+mod widgets;
 
 use ratatui::Frame;
+use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::Block;
 
@@ -13,6 +16,21 @@ pub fn draw(frame: &mut Frame, app: &App) {
     let area = frame.area();
     frame.render_widget(Block::new().style(Style::new().bg(theme::BASE)), area);
     chrome::top(frame, area, app);
+    let body = Rect::new(
+        area.x,
+        area.y + 1,
+        area.width,
+        area.height.saturating_sub(2),
+    );
+    let cpu_height = (body.height * 3 / 10).max(8).min(body.height);
+    cpu::draw(
+        frame.buffer_mut(),
+        Rect {
+            height: cpu_height,
+            ..body
+        },
+        app,
+    );
     chrome::keys(frame, area);
 }
 
