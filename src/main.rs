@@ -1,0 +1,54 @@
+//! # lazytop: a terminal system monitor.
+//!
+//! ```text
+//! main ─► run() ─► loop { draw → wait for a key or the next sample → apply }
+//!              ├── app    State: the samples, the selection, the focus
+//!              ├── ui     State → ratatui frame
+//!              └── theme  The Rose Pine palette
+//! ```
+
+mod app;
+mod theme;
+mod ui;
+
+use crossterm::event::{self, Event, KeyEventKind};
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("lazytop: {e}");
+        std::process::exit(1);
+    }
+}
+
+/// Opens the alternate screen, runs the loop, and restores the terminal on every exit.
+fn run() -> std::io::Result<()> {
+    // try_init can fail after it has turned raw mode on, so its error path restores too.
+    let mut terminal = match ratatui::try_init() {
+        Ok(terminal) => terminal,
+        Err(e) => {
+            ratatui::restore();
+            return Err(std::io::Error::new(
+                e.kind(),
+                format!("cannot open the terminal: {e}"),
+            ));
+        }
+    };
+    let result = (|| -> std::io::Result<()> {
+        let host = sysinfo::System::host_name().unwrap_or_else(|_| "localhost".into());
+        let mut app = app::App::new(host);
+        loop {
+            terminal.draw(|frame| ui::draw(frame, &app))?;
+            if event::poll(app::TICK)?
+                && let Event::Key(key) = event::read()?
+                && key.kind == KeyEventKind::Press
+            {
+                app.on_key(key);
+            }
+            if app.should_quit {
+                return Ok(());
+            }
+        }
+    })();
+    ratatui::restore();
+    result
+}

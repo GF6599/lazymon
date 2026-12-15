@@ -1,0 +1,30 @@
+[package]
+name = "lazytop"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A terminal system monitor for CPU, memory, processes, network, disk and GPU"
+
+[dependencies]
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+crossterm = "0.29"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+# Tests opt out per module with `#![allow(clippy::expect_used, ...)]`.
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+unreachable = "warn"
+needless_collect = "warn"
+or_fun_call = "warn"
+redundant_clone = "warn"
