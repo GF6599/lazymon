@@ -2,6 +2,8 @@
 
 mod chrome;
 mod cpu;
+mod mem;
+mod units;
 mod widgets;
 
 use ratatui::Frame;
@@ -29,6 +31,20 @@ pub fn draw(frame: &mut Frame, app: &App) {
             height: cpu_height,
             ..body
         },
+        app,
+    );
+    let middle_y = body.y + cpu_height;
+    let middle_height = (body.height * 3 / 10)
+        .max(7)
+        .min(body.bottom().saturating_sub(middle_y));
+    let quarter = if body.width < cpu::NARROW {
+        body.width / 2
+    } else {
+        body.width / 4
+    };
+    mem::draw(
+        frame.buffer_mut(),
+        Rect::new(body.x, middle_y, quarter, middle_height),
         app,
     );
     chrome::keys(frame, area);
