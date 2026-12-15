@@ -5,12 +5,14 @@
 //!              ├── app    State: the samples, the selection, the focus
 //!              ├── sample Reads the machine and keeps the history
 //!              ├── ui     State → ratatui frame
+//!              ├── tree   Processes in parent order
 //!              └── theme  The Rose Pine palette
 //! ```
 
 mod app;
 mod sample;
 mod theme;
+mod tree;
 mod ui;
 
 use std::time::Instant;
@@ -46,7 +48,7 @@ fn run() -> std::io::Result<()> {
         app.cpu_name = sampler.cpu_name().to_owned();
         let mut next = Instant::now() + app::TICK;
         loop {
-            terminal.draw(|frame| ui::draw(frame, &app))?;
+            terminal.draw(|frame| ui::draw(frame, &mut app))?;
             if event::poll(next.saturating_duration_since(Instant::now()))?
                 && let Event::Key(key) = event::read()?
                 && key.kind == KeyEventKind::Press

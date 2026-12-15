@@ -16,6 +16,7 @@ pub const PINE: Color = Color::Rgb(0x31, 0x74, 0x8f);
 pub const FOAM: Color = Color::Rgb(0x9c, 0xcf, 0xd8);
 pub const IRIS: Color = Color::Rgb(0xc4, 0xa7, 0xe7);
 pub const HL_MED: Color = Color::Rgb(0x40, 0x3d, 0x52);
+pub const HL_HIGH: Color = Color::Rgb(0x52, 0x4f, 0x67);
 
 /// The bracket marker and the lit corners of the focused panel.
 pub const MARKER: Color = GOLD;

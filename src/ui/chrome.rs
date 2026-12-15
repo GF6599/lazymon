@@ -13,7 +13,7 @@ const POINT_RIGHT: &str = "\u{e0b0}";
 const POINT_LEFT: &str = "\u{e0b2}";
 
 /// The keys that work now, in the order the footer lists them.
-const KEYS: &[(&str, &str)] = &[("q", "quit")];
+const KEYS: &[(&str, &str)] = &[("q", "quit"), ("↑↓", "move")];
 
 struct Segment {
     text: String,

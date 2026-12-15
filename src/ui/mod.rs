@@ -3,6 +3,7 @@
 mod chrome;
 mod cpu;
 mod mem;
+mod proc;
 mod units;
 mod widgets;
 
@@ -14,7 +15,7 @@ use ratatui::widgets::Block;
 use crate::app::App;
 use crate::theme;
 
-pub fn draw(frame: &mut Frame, app: &App) {
+pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     frame.render_widget(Block::new().style(Style::new().bg(theme::BASE)), area);
     chrome::top(frame, area, app);
@@ -47,6 +48,17 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Rect::new(body.x, middle_y, quarter, middle_height),
         app,
     );
+    let proc_y = middle_y + middle_height;
+    proc::draw(
+        frame.buffer_mut(),
+        Rect::new(
+            body.x,
+            proc_y,
+            body.width,
+            body.bottom().saturating_sub(proc_y),
+        ),
+        app,
+    );
     chrome::keys(frame, area);
 }
 
@@ -60,7 +72,7 @@ pub(crate) mod tests {
 
     use super::*;
 
-    pub fn render(app: &App, width: u16, height: u16) -> Buffer {
+    pub fn render(app: &mut App, width: u16, height: u16) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| draw(frame, app)).unwrap();
         terminal.backend().buffer().clone()
@@ -74,7 +86,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_top_row_names_the_tool_and_the_host() {
-        let buffer = render(&App::new("test-host".into()), 80, 24);
+        let buffer = render(&mut App::new("test-host".into()), 80, 24);
         let top = row(&buffer, 0);
         assert!(top.contains("{lazytop}"), "{top}");
         assert!(top.contains("test-host"), "{top}");
@@ -100,14 +112,14 @@ pub(crate) mod tests {
     fn the_top_row_shows_the_uptime_and_the_load_of_the_last_reading() {
         let mut app = App::new("test-host".into());
         app.apply(reading(Some(93_780), Some([1.0, 2.5, 3.25])));
-        let top = row(&render(&app, 120, 24), 0);
+        let top = row(&render(&mut app, 120, 24), 0);
         assert!(top.contains("up 1d 2h 3m"), "{top}");
         assert!(top.contains("load 1.00 2.50 3.25"), "{top}");
     }
 
     #[test]
     fn the_bottom_row_lists_the_quit_key() {
-        let buffer = render(&App::new("test-host".into()), 80, 24);
+        let buffer = render(&mut App::new("test-host".into()), 80, 24);
         let bottom = row(&buffer, 23);
         assert!(bottom.contains("q quit"), "{bottom}");
     }

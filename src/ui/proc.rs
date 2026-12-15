@@ -1,0 +1,218 @@
+//! The proc panel: the process tree with the selected row in a gold bracket.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+
+use crate::app::App;
+use crate::theme;
+use crate::ui::cpu::{NARROW, level};
+use crate::ui::units::bytes;
+use crate::ui::widgets::panel;
+
+const PID: u16 = 7;
+const USER: u16 = 9;
+const MEM: u16 = 7;
+const CPU: u16 = 7;
+const BAR: u16 = 10;
+
+/// The cell the cpu bar of a row fills, one per 10 %.
+const BAR_CELL: &str = "■";
+
+pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
+    let note = format!("tree · cpu ↓ · {} processes", app.rows.len());
+    let inner = panel(buf, area, "proc", &note, true);
+    let wide = area.width >= NARROW;
+    let fixed = PID + 1 + MEM + CPU + if wide { USER + BAR } else { 0 };
+    if inner.height < 2 || inner.width < fixed + 8 {
+        return;
+    }
+    let name_width = inner.width - fixed;
+    let marker_x = inner.x + PID;
+    let name_x = marker_x + 1;
+    let user_x = name_x + name_width;
+    let mem_x = user_x + if wide { USER } else { 0 };
+    let cpu_x = mem_x + MEM;
+    let bar_x = cpu_x + CPU;
+
+    let head = Style::new().fg(theme::MUTED).add_modifier(Modifier::BOLD);
+    buf.set_string(inner.x, inner.y, format!("{:>6}", "pid"), head);
+    buf.set_string(name_x, inner.y, "name", head);
+    if wide {
+        buf.set_string(user_x, inner.y, "user", head);
+    }
+    buf.set_string(mem_x, inner.y, format!("{:>6}", "mem"), head);
+    buf.set_string(cpu_x, inner.y, format!("{:>6}", "cpu%"), head);
+
+    let height = usize::from(inner.height - 1);
+    if app.selected < app.proc_offset {
+        app.proc_offset = app.selected;
+    } else if app.selected >= app.proc_offset + height {
+        app.proc_offset = app.selected + 1 - height;
+    }
+    app.proc_offset = app.proc_offset.min(app.rows.len().saturating_sub(height));
+
+    for (i, row) in app
+        .rows
+        .iter()
+        .enumerate()
+        .skip(app.proc_offset)
+        .take(height)
+    {
+        let y = inner.y + 1 + u16::try_from(i - app.proc_offset).unwrap_or(u16::MAX);
+        let process = &row.process;
+        let on = i == app.selected;
+        let pid_colour = if on { theme::MARKED } else { theme::SUBTLE };
+        buf.set_string(
+            inner.x,
+            y,
+            format!("{:>6}", process.pid),
+            Style::new().fg(pid_colour),
+        );
+
+        let branch_width = u16::try_from(row.branch.chars().count()).unwrap_or(u16::MAX);
+        buf.set_stringn(
+            name_x,
+            y,
+            &row.branch,
+            usize::from(name_width),
+            Style::new().fg(theme::HL_HIGH),
+        );
+        // One cell stays free after the name for the closing bracket.
+        let room = usize::from(name_width.saturating_sub(branch_width + 1));
+        let name = clip(&process.name, room);
+        let name_style = if on {
+            Style::new().fg(theme::MARKED).add_modifier(Modifier::BOLD)
+        } else if process.cpu >= 10.0 {
+            Style::new().fg(theme::TEXT)
+        } else {
+            Style::new().fg(theme::SUBTLE)
+        };
+        let name_end = buf
+            .set_stringn(name_x + branch_width, y, &name, room, name_style)
+            .0;
+        if on {
+            let marker = Style::new().fg(theme::MARKER).add_modifier(Modifier::BOLD);
+            buf.set_string(marker_x, y, "[", marker);
+            buf.set_string(name_end, y, "]", marker);
+        }
+
+        if wide {
+            let user = clip(&process.user, usize::from(USER - 1));
+            buf.set_string(user_x, y, user, Style::new().fg(theme::MUTED));
+        }
+        buf.set_string(
+            mem_x,
+            y,
+            format!("{:>6}", bytes(process.memory)),
+            Style::new().fg(theme::FOAM),
+        );
+        let colour = level(process.cpu);
+        buf.set_string(
+            cpu_x,
+            y,
+            format!("{:>6.1}", process.cpu),
+            Style::new().fg(colour),
+        );
+        if wide {
+            let cells = ((process.cpu / 10.0).round() as usize).min(usize::from(BAR) - 1);
+            buf.set_string(
+                bar_x + 1,
+                y,
+                BAR_CELL.repeat(cells),
+                Style::new().fg(colour),
+            );
+        }
+    }
+}
+
+/// Cuts `text` to `width` characters, ending in `…` when it was longer.
+fn clip(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        text.to_owned()
+    } else {
+        let mut cut: String = text.chars().take(width.saturating_sub(1)).collect();
+        cut.push('…');
+        cut
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
+    use super::*;
+    use crate::app::tests::{process, reading_of};
+    use crate::ui::tests::row;
+
+    fn app_with(count: u32) -> App {
+        let mut app = App::new("host".into());
+        let processes = (1..=count)
+            .map(|pid| process(pid, None, (count - pid) as f32))
+            .collect();
+        app.apply(reading_of(processes));
+        app
+    }
+
+    fn drawn(app: &mut App, width: u16, height: u16) -> Buffer {
+        let area = Rect::new(0, 0, width, height);
+        let mut buf = Buffer::empty(area);
+        draw(&mut buf, area, app);
+        buf
+    }
+
+    #[test]
+    fn the_panel_is_focused_and_counts_the_processes() {
+        let buf = drawn(&mut app_with(3), 120, 10);
+        assert_eq!(buf[(0, 0)].fg, theme::MARKER);
+        let top = row(&buf, 0);
+        assert!(top.contains(" proc "), "{top}");
+        assert!(top.contains("3 processes"), "{top}");
+    }
+
+    #[test]
+    fn a_wide_panel_heads_every_column() {
+        let header = row(&drawn(&mut app_with(3), 120, 10), 1);
+        for name in ["pid", "name", "user", "mem", "cpu%"] {
+            assert!(header.contains(name), "{name} in {header}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_panel_drops_the_user() {
+        let header = row(&drawn(&mut app_with(3), 60, 10), 1);
+        assert!(!header.contains("user"), "{header}");
+        assert!(header.contains("cpu%"), "{header}");
+    }
+
+    #[test]
+    fn the_selected_row_sits_in_a_gold_bracket() {
+        let mut app = app_with(3);
+        app.selected = 1;
+        let buf = drawn(&mut app, 120, 10);
+        let line = row(&buf, 3);
+        assert!(line.contains("[p2]"), "{line}");
+        let open = line.find('[').unwrap();
+        let x = u16::try_from(line[..open].chars().count()).unwrap();
+        assert_eq!(buf[(x, 3)].fg, theme::MARKER);
+        assert_eq!(buf[(x + 1, 3)].fg, theme::MARKED);
+        assert!(!row(&buf, 2).contains('['), "{}", row(&buf, 2));
+    }
+
+    #[test]
+    fn the_list_scrolls_to_keep_the_selection_in_view() {
+        let mut app = app_with(50);
+        app.selected = 30;
+        let buf = drawn(&mut app, 120, 10);
+        let shown: String = (2..9).map(|y| row(&buf, y)).collect();
+        assert!(shown.contains("[p31]"), "{shown}");
+        assert!(app.proc_offset > 0);
+    }
+
+    #[test]
+    fn a_row_gives_the_memory_and_the_cpu() {
+        let line = row(&drawn(&mut app_with(3), 120, 10), 2);
+        assert!(line.contains("1.0M"), "{line}");
+        assert!(line.contains("2.0"), "{line}");
+    }
+}
