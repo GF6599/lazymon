@@ -165,7 +165,8 @@ pub fn keys(frame: &mut Frame, area: Rect, app: &App) {
             hint(&mut spans, "any key", "no");
         }
         Mode::Browse | Mode::Help => {
-            let place = format!("{} {}", app.focus.number(), app.focus.name());
+            let zoom = if app.zoom { " zoom" } else { "" };
+            let place = format!("{} {}{zoom}", app.focus.number(), app.focus.name());
             spans = left(&[Segment::new(place, theme::BASE, theme::GOLD).bold()]).spans;
             spans.push(Span::raw(" "));
             if let Some(notice) = &app.notice {
