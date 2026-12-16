@@ -2,6 +2,7 @@
 
 mod chrome;
 mod cpu;
+mod detail;
 mod disk;
 mod gpu;
 mod keys;
@@ -51,6 +52,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         }
     }
     proc::draw(buf, areas.proc, app);
+    if !areas.detail.is_empty() {
+        detail::draw(buf, areas.detail, app);
+    }
     chrome::keys(frame, area, app);
     if app.mode == crate::app::Mode::Help {
         keys::draw(frame.buffer_mut(), area);

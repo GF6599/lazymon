@@ -83,9 +83,19 @@ fn run() -> std::io::Result<()> {
             if app.should_quit {
                 return Ok(());
             }
-            if Instant::now() >= next {
+            let ticked = Instant::now() >= next;
+            if ticked {
                 app.apply(sampler.read());
                 next = app::next_tick(next, Instant::now());
+            }
+            // A new selection reads its detail at once, so the pane never waits for a tick.
+            let wanted = app.selection();
+            if ticked || app.detail.as_ref().map(|(key, _)| *key) != wanted {
+                app.detail = wanted.and_then(|(pid, start)| {
+                    sampler
+                        .detail(pid, start)
+                        .map(|detail| ((pid, start), detail))
+                });
             }
         }
     })();

@@ -1,10 +1,19 @@
-//! Splits the screen into the panel grid: cpu on top, the small panels, then proc. A hidden
-//! panel gives its rows to proc.
+//! Splits the screen into the panel grid: cpu on top, the small panels, then proc with the detail
+//! pane. A hidden panel gives its rows to proc.
 
 use ratatui::layout::Rect;
 
 use crate::app::{Panel, Shown};
 use crate::ui::cpu::NARROW;
+
+/// The least width of the list beside which the detail pane goes to the right.
+const SIDE: u16 = NARROW + 50;
+/// The most width of a detail pane on the right.
+const SIDE_MOST: u16 = 72;
+/// The height of a detail pane under the list.
+const STRIP: u16 = 9;
+/// The rows that the list keeps above a detail pane.
+const LIST_LEAST: u16 = 10;
 
 /// Where each panel goes. A hidden panel, or one that gets no room, has an empty area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -15,6 +24,8 @@ pub struct Areas {
     pub disk: Rect,
     pub gpu: Rect,
     pub proc: Rect,
+    /// The detail pane: right of the list on a wide screen, under it on a narrow one.
+    pub detail: Rect,
 }
 
 impl Areas {
@@ -82,7 +93,16 @@ pub fn split(area: Rect, shown: Shown) -> Areas {
             areas.set(*panel, Rect::new(x, row.y, w, row.height));
         }
     }
-    areas.proc = take(100, 0, u16::MAX);
+    let list = take(100, 0, u16::MAX);
+    areas.proc = list;
+    if list.width >= SIDE {
+        let width = (list.width - NARROW).min(SIDE_MOST);
+        areas.proc.width -= width;
+        areas.detail = Rect::new(list.right() - width, list.y, width, list.height);
+    } else if list.height >= LIST_LEAST + STRIP {
+        areas.proc.height -= STRIP;
+        areas.detail = Rect::new(list.x, list.bottom() - STRIP, list.width, STRIP);
+    }
     areas
 }
 
@@ -142,7 +162,34 @@ mod tests {
         let all = split(Rect::new(0, 0, 200, 50), Shown::default());
         let none = split(Rect::new(0, 0, 200, 50), only(&[]));
         assert!(none.proc.height > all.proc.height);
-        assert_eq!(none.proc, Rect::new(0, 1, 200, 48));
+        assert_eq!((none.proc.y, none.proc.bottom()), (1, 49));
+    }
+
+    #[test]
+    fn a_wide_screen_puts_the_detail_right_of_the_list() {
+        let areas = split(Rect::new(0, 0, 164, 46), Shown::default());
+        assert_eq!(areas.proc.width, 100);
+        assert_eq!(
+            areas.detail,
+            Rect::new(100, areas.proc.y, 64, areas.proc.height)
+        );
+        let wider = split(Rect::new(0, 0, 250, 46), Shown::default());
+        assert_eq!(wider.detail.width, 72);
+        assert_eq!(wider.proc.width, 178);
+    }
+
+    #[test]
+    fn a_narrow_screen_puts_the_detail_under_a_list_of_ten_rows_or_more() {
+        let areas = split(Rect::new(0, 0, 80, 46), Shown::default());
+        assert_eq!(areas.detail.height, 9);
+        assert_eq!(areas.detail.y, areas.proc.bottom());
+        assert_eq!(areas.detail.width, 80);
+        assert!(areas.proc.height >= 10);
+        assert!(
+            split(Rect::new(0, 0, 80, 24), Shown::default())
+                .detail
+                .is_empty()
+        );
     }
 
     #[test]
@@ -165,9 +212,10 @@ mod tests {
             for (width, height) in [(1, 1), (20, 5), (60, 24), (99, 30), (100, 30), (240, 70)] {
                 let screen = Rect::new(0, 0, width, height);
                 let a = split(screen, only(&panels));
-                for r in [a.cpu, a.mem, a.net, a.disk, a.gpu, a.proc] {
+                for r in [a.cpu, a.mem, a.net, a.disk, a.gpu, a.proc, a.detail] {
                     assert!(inside(screen, r), "{r:?} outside {screen:?}");
                 }
+                assert!(a.proc.intersection(a.detail).is_empty());
             }
         }
     }
