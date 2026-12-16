@@ -1,5 +1,6 @@
 //! The state of the monitor. Keys change it, and the interface reads it.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -15,6 +16,9 @@ pub fn next_tick(due: Instant, now: Instant) -> Instant {
     let next = due + TICK;
     if next <= now { now + TICK } else { next }
 }
+
+/// How many CPU samples each process keeps for the sparkline in its row.
+pub const SPARK: usize = 10;
 
 /// How far Page Up and Page Down move the selection.
 const PAGE: isize = 10;
@@ -81,6 +85,9 @@ pub struct App {
     pub history: History,
     /// The processes of the last reading, so a change of view needs no new reading.
     processes: Vec<Process>,
+    /// The last CPU samples of each running process, oldest first, by pid and start time, so a
+    /// new process that takes a used pid starts a line of its own.
+    spark: HashMap<(u32, u64), Vec<f32>>,
     pub view: View,
     pub shown: Shown,
     /// The processes as the view shows them.
@@ -115,6 +122,7 @@ impl App {
             should_quit: false,
             history: History::new(HISTORY),
             processes: Vec::new(),
+            spark: HashMap::new(),
             view: View::default(),
             shown: Shown::default(),
             rows: Vec::new(),
@@ -132,6 +140,17 @@ impl App {
     pub fn apply(&mut self, reading: Reading) {
         self.history.push(reading.sample);
         self.processes = reading.processes;
+        let mut spark = HashMap::with_capacity(self.processes.len());
+        for p in &self.processes {
+            let key = (p.pid, p.start);
+            let mut line = self.spark.remove(&key).unwrap_or_default();
+            if line.len() == SPARK {
+                line.remove(0);
+            }
+            line.push(p.cpu);
+            spark.insert(key, line);
+        }
+        self.spark = spark;
         self.uptime = reading.uptime;
         self.load = reading.load;
         if let Mode::Confirm { pid, start, .. } = self.mode
@@ -144,6 +163,11 @@ impl App {
             self.notice = Some(format!("{pid} ended before the answer"));
         }
         self.rebuild();
+    }
+
+    /// The last CPU samples of the process, oldest first.
+    pub fn cpu_line(&self, pid: u32, start: u64) -> &[f32] {
+        self.spark.get(&(pid, start)).map_or(&[], Vec::as_slice)
     }
 
     /// Orders the rows again and keeps the selection on its process while it is listed.
@@ -503,6 +527,29 @@ pub(crate) mod tests {
         let due = Instant::now();
         let now = due + Duration::from_secs(3600);
         assert_eq!(next_tick(due, now), now + TICK);
+    }
+
+    #[test]
+    fn each_process_keeps_its_last_cpu_samples() {
+        let mut app = App::new("host".into());
+        for cpu in 1..=12 {
+            app.apply(reading_of(vec![process(1, None, cpu as f32)]));
+        }
+        let line = app.cpu_line(1, 0);
+        assert_eq!(line.len(), SPARK);
+        assert_eq!(line.first(), Some(&3.0));
+        assert_eq!(line.last(), Some(&12.0));
+    }
+
+    #[test]
+    fn a_process_that_ends_drops_its_samples_and_a_reused_pid_starts_fresh() {
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![process(1, None, 50.0)]));
+        let mut reused = process(1, None, 5.0);
+        reused.start = 7;
+        app.apply(reading_of(vec![reused]));
+        assert_eq!(app.cpu_line(1, 7), &[5.0]);
+        assert!(app.cpu_line(1, 0).is_empty());
     }
 
     #[test]

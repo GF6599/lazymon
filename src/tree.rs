@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use crate::sample::Process;
 
 /// A subtree whose CPU in total stays under this share of one core counts as idle.
-const IDLE: f32 = 0.05;
+pub const IDLE: f32 = 0.05;
 
 /// The order of the rows. The busiest or largest come first, a pid or a name in rising order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
