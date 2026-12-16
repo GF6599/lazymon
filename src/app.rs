@@ -40,6 +40,10 @@ pub struct App {
     pub rows: Vec<Row>,
     /// The index of the selected row.
     pub selected: usize,
+    /// The process the reader moved the selection to. The selection follows it when the order
+    /// changes. Before the first move, and after Home, it is `None` and the top row stays
+    /// selected, so the busiest process stays in view.
+    followed: Option<u32>,
     /// The first row the proc panel shows. The panel keeps the selection in view.
     pub proc_offset: usize,
     pub mode: Mode,
@@ -66,6 +70,7 @@ impl App {
             view: View::default(),
             rows: Vec::new(),
             selected: 0,
+            followed: None,
             proc_offset: 0,
             mode: Mode::default(),
             kill: None,
@@ -94,17 +99,27 @@ impl App {
 
     /// Orders the rows again and keeps the selection on its process while it is listed.
     fn rebuild(&mut self) {
-        let pid = self.rows.get(self.selected).map(|row| row.process.pid);
         self.rows = tree::rows(&self.processes, &self.view);
-        self.selected = pid
-            .and_then(|pid| self.rows.iter().position(|row| row.process.pid == pid))
+        let Some(pid) = self.followed else {
+            self.selected = 0;
+            return;
+        };
+        self.selected = self
+            .rows
+            .iter()
+            .position(|row| row.process.pid == pid)
             .unwrap_or(self.selected)
             .min(self.rows.len().saturating_sub(1));
+        self.followed = self.rows.get(self.selected).map(|row| row.process.pid);
+    }
+
+    fn select(&mut self, index: usize) {
+        self.selected = index.min(self.rows.len().saturating_sub(1));
+        self.followed = self.rows.get(self.selected).map(|row| row.process.pid);
     }
 
     fn move_by(&mut self, rows: isize) {
-        let last = self.rows.len().saturating_sub(1);
-        self.selected = self.selected.saturating_add_signed(rows).min(last);
+        self.select(self.selected.saturating_add_signed(rows));
     }
 
     pub fn on_key(&mut self, key: KeyEvent) {
@@ -148,8 +163,11 @@ impl App {
             KeyCode::Up => self.move_by(-1),
             KeyCode::PageDown => self.move_by(PAGE),
             KeyCode::PageUp => self.move_by(-PAGE),
-            KeyCode::Home => self.selected = 0,
-            KeyCode::End => self.selected = self.rows.len().saturating_sub(1),
+            KeyCode::Home => {
+                self.selected = 0;
+                self.followed = None;
+            }
+            KeyCode::End => self.select(self.rows.len().saturating_sub(1)),
             KeyCode::Char('/') => self.mode = Mode::Filter,
             KeyCode::Esc => {
                 self.view.filter.clear();
@@ -335,6 +353,25 @@ pub(crate) mod tests {
         press(&mut app, KeyCode::Home, KeyModifiers::NONE);
         assert_eq!(selected_pid(&app), 1);
         press(&mut app, KeyCode::End, KeyModifiers::NONE);
+        assert_eq!(selected_pid(&app), 3);
+    }
+
+    #[test]
+    fn until_the_reader_moves_the_selection_stays_on_the_top_row() {
+        let mut app = App::new("host".into());
+        app.apply(three_roots(30.0, 20.0, 10.0));
+        app.apply(three_roots(10.0, 20.0, 30.0));
+        assert_eq!(app.selected, 0);
+        assert_eq!(selected_pid(&app), 3);
+    }
+
+    #[test]
+    fn home_returns_the_selection_to_the_top_row_for_good() {
+        let mut app = App::new("host".into());
+        app.apply(three_roots(30.0, 20.0, 10.0));
+        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        press(&mut app, KeyCode::Home, KeyModifiers::NONE);
+        app.apply(three_roots(10.0, 20.0, 30.0));
         assert_eq!(selected_pid(&app), 3);
     }
 
