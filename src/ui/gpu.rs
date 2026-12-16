@@ -12,13 +12,14 @@ use crate::ui::widgets::{braille, meter, pane};
 /// The graph colours from the bottom row to the top row.
 pub const GRAPH: &[Color] = &[theme::PINE, theme::LEAF, theme::GOLD];
 
-pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
+/// Draws the pane and returns where its graph is.
+pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
     let inner = pane(buf, area, app, Pane::Gpu, &app.gpu_name);
-    let Some(last) = app.history.iter().last() else {
-        return;
+    let Some(last) = app.sample(Pane::Gpu) else {
+        return Rect::default();
     };
     if inner.height < 2 || inner.width < 12 {
-        return;
+        return Rect::default();
     }
     let Some(gpu) = last.gpu else {
         buf.set_string(
@@ -27,7 +28,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
             "unavailable",
             Style::new().fg(theme::MUTED),
         );
-        return;
+        return Rect::default();
     };
     buf.set_string(inner.x, inner.y, "busy", Style::new().fg(theme::SUBTLE));
     meter(
@@ -57,6 +58,9 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
             .collect();
         let graph = Rect::new(inner.x, graph_top, inner.width, inner.bottom() - graph_top);
         braille(buf, graph, &series, 100.0, GRAPH);
+        graph
+    } else {
+        Rect::default()
     }
 }
 

@@ -5,25 +5,52 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, BorderType, Borders, Widget};
 
-use crate::app::{App, Pane};
+use crate::app::{App, Pane, TICK};
 use crate::theme;
+use crate::ui::units::span;
 
 /// The cell a meter fills.
 const METER: &str = "■";
+
+/// The samples that one cell of a braille graph holds side by side.
+pub const SAMPLES: u16 = 2;
+/// The first braille character, which has no dots.
+pub const BRAILLE: char = '\u{2800}';
 
 /// The braille bit of each dot, by dot row and by left or right column.
 const DOTS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
 
 /// Draws the frame of `pane` with its number and name, and returns the area inside. The number
-/// is the key that goes to the pane, and the focused pane has it in the gold bracket.
+/// is the key that goes to the pane, and the focused pane has it in the gold bracket. A pane that
+/// shows the past says how long ago in gold, before `note` or in place of it.
 pub fn pane(buf: &mut Buffer, area: Rect, app: &App, pane: Pane, note: &str) -> Rect {
     let focused = app.focus == pane;
     let number = pane.number().to_string();
     // The blank cells before the name take the number and its bracket.
     let blank = if focused { "   " } else { "  " };
-    let inner = panel(buf, area, &format!("{blank}{}", pane.name()), note, focused);
+    let title = format!("{blank}{}", pane.name());
+    let ago = app.back_in(pane).map(|back| {
+        let time = TICK * u32::try_from(back).unwrap_or(u32::MAX);
+        format!("{} ago", span(time.as_secs()))
+    });
+    let both = ago
+        .as_ref()
+        .filter(|_| !note.is_empty())
+        .map(|ago| format!("{ago} · {note}"));
+    let notes = [both.as_deref(), ago.as_deref(), Some(note)];
+    let note = notes
+        .into_iter()
+        .flatten()
+        .find(|note| note_fits(area, &title, note))
+        .unwrap_or_default();
+    let inner = panel(buf, area, &title, note, focused);
     if inner.is_empty() {
         return inner;
+    }
+    if let Some(ago) = ago.as_ref().filter(|ago| note.starts_with(ago.as_str())) {
+        let x = area.right() - 3 - cells(note);
+        let marked = Rect::new(x, area.y, cells(ago), 1);
+        buf.set_style(marked, Style::new().fg(theme::MARKER));
     }
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let (open, shut, colour) = if focused {
@@ -43,6 +70,16 @@ pub fn pane(buf: &mut Buffer, area: Rect, app: &App, pane: Pane, note: &str) -> 
     inner
 }
 
+fn cells(text: &str) -> u16 {
+    u16::try_from(text.chars().count()).unwrap_or(u16::MAX)
+}
+
+/// Whether the top rule of a panel has room for `note` after `title`.
+fn note_fits(area: Rect, title: &str, note: &str) -> bool {
+    let corners_and_gaps = 9;
+    u32::from(cells(title)) + u32::from(cells(note)) + corners_and_gaps <= u32::from(area.width)
+}
+
 /// Draws a filled panel with its lower-case title cut into the top rule, and returns the area
 /// inside the frame. A focused panel lights its top-left and bottom-right corners in gold.
 pub fn panel(buf: &mut Buffer, area: Rect, title: &str, note: &str, focused: bool) -> Rect {
@@ -56,7 +93,6 @@ pub fn panel(buf: &mut Buffer, area: Rect, title: &str, note: &str, focused: boo
         .border_style(Style::new().fg(theme::BORDER))
         .style(Style::new().bg(theme::SURFACE))
         .render(area, buf);
-    let title = format!(" {title} ");
     let title_colour = if focused {
         theme::MARKED
     } else {
@@ -66,18 +102,15 @@ pub fn panel(buf: &mut Buffer, area: Rect, title: &str, note: &str, focused: boo
     buf.set_stringn(
         area.x + 2,
         area.y,
-        &title,
+        format!(" {title} "),
         usize::from(room),
         Style::new().fg(title_colour).add_modifier(Modifier::BOLD),
     );
-    let note = format!(" {note} ");
-    let used = u16::try_from(title.chars().count()).unwrap_or(u16::MAX);
-    let wanted = u16::try_from(note.chars().count()).unwrap_or(u16::MAX);
-    if !note.trim().is_empty() && used + wanted + 5 <= area.width {
+    if !note.is_empty() && note_fits(area, title, note) {
         buf.set_string(
-            area.x + area.width - 2 - wanted,
+            area.right() - 4 - cells(note),
             area.y,
-            &note,
+            format!(" {note} "),
             Style::new().fg(theme::MUTED),
         );
     }

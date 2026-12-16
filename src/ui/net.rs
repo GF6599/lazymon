@@ -12,13 +12,14 @@ use crate::ui::widgets::{braille, pane};
 /// The smallest top of the scale, so an idle link does not fill the graph with noise.
 const FLOOR: f32 = 1024.0;
 
-pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
+/// Draws the pane and returns where its graph is.
+pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
     let inner = pane(buf, area, app, Pane::Net, "");
-    let Some(last) = app.history.iter().last() else {
-        return;
+    let Some(last) = app.sample(Pane::Net) else {
+        return Rect::default();
     };
     if inner.height < 2 {
-        return;
+        return Rect::default();
     }
     let received: Vec<f32> = app.history.iter().map(|s| s.net_rx as f32).collect();
     let sent: Vec<f32> = app.history.iter().map(|s| s.net_tx as f32).collect();
@@ -45,6 +46,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
         let graph = Rect::new(inner.x, y + 1, inner.width, height.saturating_sub(1));
         braille(buf, graph, series, top, &[colour]);
     }
+    inner
 }
 
 #[cfg(test)]

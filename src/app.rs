@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
-use crate::sample::{Detail, HISTORY, History, Process, Reading};
+use crate::sample::{Detail, HISTORY, History, Process, Reading, Sample};
 use crate::tree::{self, Key, Load, Row, View};
 
 /// How often the monitor takes a sample and redraws.
@@ -56,6 +56,11 @@ fn add<T: Copy>(sum: &mut [f32], values: &[T], number: fn(T) -> f32) {
         *total += number(*value);
     }
 }
+
+/// How many samples `h` and `l` move on a graph: one cell.
+const STEP: isize = 2;
+/// How many samples `b` and `w` move on a graph: 10 seconds at the tick.
+const LEAP: isize = 20;
 
 /// How far one step of the mouse wheel moves the selection.
 const WHEEL: isize = 3;
@@ -215,6 +220,11 @@ pub struct App {
     pub screen: Rect,
     /// Whether the focused pane takes the whole screen.
     pub zoom: bool,
+    /// How many samples before the newest one the focused graph pane reads. `None` reads the
+    /// newest one. A new sample adds one, so the pane stays on its moment.
+    pub back: Option<usize>,
+    /// The oldest sample on the graph of the focused pane, counted the same way.
+    pub reach: usize,
     /// The processes as the view shows them.
     pub rows: Vec<Row>,
     /// The index of the selected row.
@@ -279,6 +289,8 @@ impl App {
             areas: [Rect::default(); Pane::ALL.len()],
             screen: Rect::default(),
             zoom: false,
+            back: None,
+            reach: 0,
             rows: Vec::new(),
             selected: 0,
             followed: None,
@@ -295,6 +307,7 @@ impl App {
 
     pub fn apply(&mut self, reading: Reading) {
         self.history.push(reading.sample);
+        self.back = self.back.map(|back| back + 1);
         self.processes = reading.processes;
         let mut lines = HashMap::with_capacity(self.processes.len());
         for p in &self.processes {
@@ -412,6 +425,32 @@ impl App {
 
     fn area(&self, pane: Pane) -> Rect {
         self.areas[pane as usize]
+    }
+
+    /// The sample that `pane` shows: the newest one, or the one that the reader went back to.
+    pub fn sample(&self, pane: Pane) -> Option<&Sample> {
+        let back = self.back_in(pane).unwrap_or(0);
+        self.history.iter().rev().nth(back)
+    }
+
+    /// How many samples back `pane` reads, when it is the one that the reader reads back in.
+    pub fn back_in(&self, pane: Pane) -> Option<usize> {
+        self.back.filter(|_| pane == self.focus)
+    }
+
+    /// Follows the machine again once the keys are back on the list, whose rows have no past.
+    fn end_moment(&mut self) {
+        if self.focus.lists() {
+            self.back = None;
+        }
+    }
+
+    /// Reads `samples` further back on the graph, or forward when negative. Past the newest
+    /// sample the pane follows the machine again.
+    fn read_back(&mut self, samples: isize) {
+        let oldest = self.reach.min(self.history.iter().len().saturating_sub(1));
+        let back = self.back.unwrap_or(0).saturating_add_signed(samples);
+        self.back = (back > 0 && oldest > 0).then_some(back.min(oldest));
     }
 
     /// Where `pane` is on the screen, with the zoom applied.
@@ -538,6 +577,9 @@ impl App {
             Mode::Filter | Mode::Confirm { .. } => return,
         }
         match event.kind {
+            // A zoomed graph covers the list, so the wheel would move a selection out of sight.
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
+                if self.zoom && !self.focus.lists() => {}
             MouseEventKind::ScrollDown => self.move_by(WHEEL),
             MouseEventKind::ScrollUp => self.move_by(-WHEEL),
             _ if click => self.click(Position::new(event.column, event.row)),
@@ -553,6 +595,7 @@ impl App {
             return;
         };
         self.focus = pane;
+        self.end_moment();
         // The list starts under the top rule and the column names, and ends above the bottom rule.
         let list = self.drawn(Pane::Proc);
         let top = list.y + 2;
@@ -591,6 +634,7 @@ impl App {
                 } else {
                     self.on_browse_key(key.code, prefix);
                 }
+                self.end_moment();
             }
         }
     }
@@ -683,6 +727,10 @@ impl App {
                 self.rebuild();
             }
             _ if self.focus.lists() => self.on_list_key(code, prefix),
+            KeyCode::Char('h') | KeyCode::Left => self.read_back(STEP),
+            KeyCode::Char('l') | KeyCode::Right => self.read_back(-STEP),
+            KeyCode::Char('b') => self.read_back(LEAP),
+            KeyCode::Char('w') => self.read_back(-LEAP),
             _ => {}
         }
     }
@@ -720,7 +768,7 @@ impl App {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::sample::{Process, Sample};
+    use crate::sample::Process;
     use crate::tree::Shape;
 
     pub fn process(pid: u32, parent: Option<u32>, cpu: f32) -> Process {
@@ -921,6 +969,54 @@ pub(crate) mod tests {
         press_char(&mut app, 'z');
         press_char(&mut app, 'x');
         assert!(!app.zoom);
+    }
+
+    fn with_cpu(cpu: f32) -> Reading {
+        let mut reading = reading_of(Vec::new());
+        reading.sample.cpu = cpu;
+        reading
+    }
+
+    #[test]
+    fn h_and_l_read_a_graph_back_in_time() {
+        let mut app = on_a_wide_screen();
+        for cpu in 1..=50_u8 {
+            app.apply(with_cpu(f32::from(cpu)));
+        }
+        app.reach = 30;
+        let cpu = |app: &App| app.sample(Pane::Cpu).map(|sample| sample.cpu);
+        press_char(&mut app, '1');
+        assert_eq!(cpu(&app), Some(50.0));
+        press_char(&mut app, 'h');
+        assert_eq!(cpu(&app), Some(48.0));
+        // A new sample moves the graph, and the pane stays on its moment.
+        app.apply(with_cpu(99.0));
+        assert_eq!(cpu(&app), Some(48.0));
+        press_char(&mut app, 'b');
+        assert_eq!(cpu(&app), Some(28.0));
+        press_char(&mut app, 'b');
+        assert_eq!((cpu(&app), app.back), (Some(21.0), Some(30)));
+        for _ in 0..2 {
+            press_char(&mut app, 'w');
+        }
+        assert_eq!((cpu(&app), app.back), (Some(99.0), None));
+    }
+
+    #[test]
+    fn the_moment_goes_with_the_keys_to_another_graph_and_ends_at_proc() {
+        let mut app = on_a_wide_screen();
+        for cpu in [10.0, 20.0, 30.0, 40.0] {
+            app.apply(with_cpu(cpu));
+        }
+        app.reach = 100;
+        press_char(&mut app, '1');
+        press_char(&mut app, 'h');
+        press_char(&mut app, '5');
+        let cpu = |pane| app.sample(pane).map(|sample| sample.cpu);
+        assert_eq!((cpu(Pane::Gpu), cpu(Pane::Cpu)), (Some(20.0), Some(40.0)));
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        press_char(&mut app, '1');
+        assert_eq!(app.sample(Pane::Cpu).map(|sample| sample.cpu), Some(40.0));
     }
 
     #[test]

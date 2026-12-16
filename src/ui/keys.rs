@@ -17,15 +17,18 @@ const KEY_WIDTH: u16 = 18;
 pub enum Scope {
     /// The list of processes, and the detail pane that follows its selection.
     List,
+    /// The panes with a graph of the whole machine.
+    Graph,
     Any,
 }
 
 impl Scope {
-    const ALL: [Self; 2] = [Self::List, Self::Any];
+    const ALL: [Self; 3] = [Self::List, Self::Graph, Self::Any];
 
     pub fn covers(self, pane: Pane) -> bool {
         match self {
             Self::List => pane.lists(),
+            Self::Graph => !pane.lists(),
             Self::Any => true,
         }
     }
@@ -33,6 +36,7 @@ impl Scope {
     fn heading(self) -> &'static str {
         match self {
             Self::List => "in proc and detail",
+            Self::Graph => "in the graphs",
             Self::Any => "in every pane",
         }
     }
@@ -90,6 +94,18 @@ pub const KEYS: &[Key] = &[
         keys: "d",
         action: "End the selected process, after you answer y",
         hint: Some(("d", "kill")),
+    },
+    Key {
+        scope: Scope::Graph,
+        keys: "h, l",
+        action: "Read the graph back in time, or forward to now",
+        hint: Some(("h l", "time")),
+    },
+    Key {
+        scope: Scope::Graph,
+        keys: "b, w",
+        action: "The same in steps of 10 seconds",
+        hint: None,
     },
     Key {
         scope: Scope::Any,
