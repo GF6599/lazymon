@@ -507,15 +507,13 @@ mod tests {
         if let Some((_, detail)) = app.detail.as_mut() {
             detail.run_time = None;
             detail.cpu_time = None;
+            detail.threads = None;
         }
         let tall = text(&drawn(&app, 64, 23));
         assert!(!tall.contains("ago"), "{tall}");
         assert!(tall.contains("cpu time  -"), "{tall}");
         let strip = row(&drawn(&app, 80, 9), 3);
-        assert!(
-            strip.contains("up - ·") && strip.contains("· - cpu"),
-            "{strip}"
-        );
+        assert!(strip.contains("up - · - threads · - cpu"), "{strip}");
     }
 
     #[test]

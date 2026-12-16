@@ -151,6 +151,10 @@ pub(crate) mod tests {
         let top = row(&render(&mut app, 120, 24), 0);
         assert!(top.contains("up 1d 2h 3m"), "{top}");
         assert!(top.contains("load 1.00 2.50 3.25"), "{top}");
+        app.apply(reading(None, None));
+        let top = row(&render(&mut app, 120, 24), 0);
+        assert!(top.contains("test-host"));
+        assert!(!top.contains("up ") && !top.contains("load "), "{top}");
     }
 
     fn key(app: &mut App, code: crossterm::event::KeyCode) {

@@ -2,6 +2,7 @@
 name = "lazytop"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.95"
 license = "MIT"
 description = "A terminal system monitor for CPU, memory, processes, network, disk and GPU"
 
