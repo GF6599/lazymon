@@ -55,16 +55,21 @@ impl Areas {
     }
 }
 
-/// Lays out the screen between the chrome row and the key row. A wide screen puts the shown
-/// small panels side by side in one row. A narrow one puts them two to a row, in the order
-/// mem, gpu, net, disk.
-pub fn split(area: Rect, shown: Shown) -> Areas {
-    let body = Rect::new(
+/// The rows between the chrome row and the key row.
+pub fn body(area: Rect) -> Rect {
+    Rect::new(
         area.x,
         area.y + 1,
         area.width,
         area.height.saturating_sub(2),
-    );
+    )
+}
+
+/// Lays out the screen between the chrome row and the key row. A wide screen puts the shown
+/// small panels side by side in one row. A narrow one puts them two to a row, in the order
+/// mem, gpu, net, disk.
+pub fn split(area: Rect, shown: Shown) -> Areas {
+    let body = body(area);
     let mut y = body.y;
     let mut take = |share: u16, least: u16, most: u16| {
         let wanted = (body.height * share / 100).clamp(least, most);

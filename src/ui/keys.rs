@@ -101,13 +101,19 @@ pub const KEYS: &[Key] = &[
         scope: Scope::Any,
         keys: "Ctrl-w h j k l",
         action: "Go to the pane on that side",
-        hint: Some(("^w hjkl", "side")),
+        hint: Some(("^w hjkl", "go")),
     },
     Key {
         scope: Scope::Any,
         keys: "Tab, Shift-Tab",
         action: "Go to the next or the previous pane",
         hint: None,
+    },
+    Key {
+        scope: Scope::Any,
+        keys: "z",
+        action: "Give the pane the whole screen, or give it back",
+        hint: Some(("z", "zoom")),
     },
     Key {
         scope: Scope::Any,
@@ -136,7 +142,7 @@ pub const KEYS: &[Key] = &[
     Key {
         scope: Scope::Any,
         keys: "Esc",
-        action: "Go back to proc. In proc, clear the filter",
+        action: "End the zoom, then go back to proc, then clear the filter",
         hint: None,
     },
     Key {

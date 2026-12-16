@@ -208,9 +208,13 @@ pub struct App {
     pub shown: Shown,
     /// The pane that has the keys.
     pub focus: Pane,
-    /// Where the last frame drew each pane, in the order of [`Pane::ALL`]. A pane that was
-    /// hidden or got no room has an empty area.
+    /// Where the last frame laid out each pane, in the order of [`Pane::ALL`], as if nothing was
+    /// zoomed. A pane that was hidden or got no room has an empty area.
     pub areas: [Rect; Pane::ALL.len()],
+    /// The screen without the top and the bottom row, which a zoomed pane takes.
+    pub screen: Rect,
+    /// Whether the focused pane takes the whole screen.
+    pub zoom: bool,
     /// The processes as the view shows them.
     pub rows: Vec<Row>,
     /// The index of the selected row.
@@ -273,6 +277,8 @@ impl App {
             shown: Shown::default(),
             focus: Pane::Proc,
             areas: [Rect::default(); Pane::ALL.len()],
+            screen: Rect::default(),
+            zoom: false,
             rows: Vec::new(),
             selected: 0,
             followed: None,
@@ -404,8 +410,17 @@ impl App {
         self.select(self.selected.saturating_add_signed(rows));
     }
 
-    pub fn area(&self, pane: Pane) -> Rect {
+    fn area(&self, pane: Pane) -> Rect {
         self.areas[pane as usize]
+    }
+
+    /// Where `pane` is on the screen, with the zoom applied.
+    pub fn drawn(&self, pane: Pane) -> Rect {
+        match (self.zoom, pane == self.focus) {
+            (false, _) => self.area(pane),
+            (true, true) => self.screen,
+            (true, false) => Rect::default(),
+        }
     }
 
     /// Gives the keys to `pane`, and shows it when it was hidden.
@@ -431,15 +446,13 @@ impl App {
     /// Gives the keys to the next or the previous pane on the screen, in the order of the
     /// numbers and around the end.
     fn go_along(&mut self, forward: bool) {
-        let drawn: Vec<Pane> = Pane::ALL
+        let panes: Vec<Pane> = Pane::ALL
             .into_iter()
-            .filter(|pane| !self.area(*pane).is_empty())
+            .filter(|pane| *pane == self.focus || !self.area(*pane).is_empty())
             .collect();
-        let Some(at) = drawn.iter().position(|pane| *pane == self.focus) else {
-            return;
-        };
-        let step = if forward { 1 } else { drawn.len() - 1 };
-        self.focus = drawn[(at + step) % drawn.len()];
+        let at = panes.iter().position(|pane| *pane == self.focus);
+        let step = if forward { 1 } else { panes.len() - 1 };
+        self.focus = panes[(at.unwrap_or(0) + step) % panes.len()];
     }
 
     /// Hides the focused pane and gives the keys back to the list.
@@ -450,11 +463,12 @@ impl App {
         }
         self.shown.hide(self.focus);
         self.focus = Pane::Proc;
+        self.zoom = false;
     }
 
     /// How many rows the list shows: the panel without its frame and the column names.
     fn page(&self) -> isize {
-        isize::try_from(self.area(Pane::Proc).height.saturating_sub(3).max(1)).unwrap_or(1)
+        isize::try_from(self.drawn(Pane::Proc).height.saturating_sub(3).max(1)).unwrap_or(1)
     }
 
     /// Selects the top row and keeps it selected when the order changes.
@@ -534,13 +548,13 @@ impl App {
     fn click(&mut self, at: Position) {
         let Some(pane) = Pane::ALL
             .into_iter()
-            .find(|pane| self.area(*pane).contains(at))
+            .find(|pane| self.drawn(*pane).contains(at))
         else {
             return;
         };
         self.focus = pane;
         // The list starts under the top rule and the column names, and ends above the bottom rule.
-        let list = self.area(Pane::Proc);
+        let list = self.drawn(Pane::Proc);
         let top = list.y + 2;
         let bottom = list.bottom().saturating_sub(1);
         if pane == Pane::Proc && (top..bottom).contains(&at.y) {
@@ -653,6 +667,8 @@ impl App {
             KeyCode::Tab => self.go_along(true),
             KeyCode::BackTab => self.go_along(false),
             KeyCode::Char('x') => self.hide(),
+            KeyCode::Char('z') => self.zoom = !self.zoom,
+            KeyCode::Esc if self.zoom => self.zoom = false,
             KeyCode::Esc if self.focus != Pane::Proc => self.focus = Pane::Proc,
             KeyCode::Esc => {
                 self.view.filter.clear();
@@ -880,6 +896,31 @@ pub(crate) mod tests {
         press_char(&mut app, '3');
         assert!(app.shown.has(Pane::Net));
         assert_eq!(app.focus, Pane::Net);
+    }
+
+    #[test]
+    fn z_zooms_the_focused_pane_and_the_zoom_moves_with_the_keys() {
+        let mut app = on_a_wide_screen();
+        app.screen = Rect::new(0, 1, 160, 48);
+        let on_screen = |app: &App| -> Vec<Pane> {
+            let panes = Pane::ALL.into_iter();
+            panes.filter(|pane| !app.drawn(*pane).is_empty()).collect()
+        };
+        press_char(&mut app, 'z');
+        assert_eq!(on_screen(&app), [Pane::Proc]);
+        assert_eq!(app.drawn(Pane::Proc), app.screen);
+        press(&mut app, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        press_char(&mut app, 'l');
+        assert_eq!(on_screen(&app), [Pane::Detail]);
+        press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(on_screen(&app), [Pane::Cpu]);
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 30);
+        assert_eq!(app.focus, Pane::Cpu);
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!((on_screen(&app).len(), app.focus), (7, Pane::Cpu));
+        press_char(&mut app, 'z');
+        press_char(&mut app, 'x');
+        assert!(!app.zoom);
     }
 
     #[test]

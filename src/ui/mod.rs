@@ -31,26 +31,30 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     chrome::top(frame, area, app);
     let areas = layout::split(area, app.shown);
     app.areas = areas.list();
-    if app.area(app.focus).is_empty() && app.focus != Pane::Proc {
-        app.notice = Some(format!("{} has no room here", app.focus.name()));
+    app.screen = layout::body(area);
+    if app.drawn(app.focus).is_empty() && app.focus != Pane::Proc {
+        let name = app.focus.name();
+        app.notice = Some(format!("{name} has no room, zoom with z first"));
         app.focus = Pane::Proc;
     }
     let buf = frame.buffer_mut();
-    let small: [(Rect, Draw); 5] = [
-        (areas.cpu, cpu::draw),
-        (areas.mem, mem::draw),
-        (areas.net, net::draw),
-        (areas.disk, disk::draw),
-        (areas.gpu, gpu::draw),
+    let readers: [(Pane, Draw); 6] = [
+        (Pane::Cpu, cpu::draw),
+        (Pane::Mem, mem::draw),
+        (Pane::Net, net::draw),
+        (Pane::Disk, disk::draw),
+        (Pane::Gpu, gpu::draw),
+        (Pane::Detail, detail::draw),
     ];
-    for (area, draw) in small {
+    for (pane, draw) in readers {
+        let area = app.drawn(pane);
         if !area.is_empty() {
             draw(buf, area, app);
         }
     }
-    proc::draw(buf, areas.proc, app);
-    if !areas.detail.is_empty() {
-        detail::draw(buf, areas.detail, app);
+    let list = app.drawn(Pane::Proc);
+    if !list.is_empty() {
+        proc::draw(buf, list, app);
     }
     chrome::keys(frame, area, app);
     if app.mode == crate::app::Mode::Help {
@@ -165,6 +169,12 @@ pub(crate) mod tests {
         let screen = render(&mut app, 80, 24);
         assert_eq!(app.focus, Pane::Proc);
         assert!(row(&screen, 23).contains("detail has no room"));
+        key(&mut app, crossterm::event::KeyCode::Char('z'));
+        key(&mut app, crossterm::event::KeyCode::Char('7'));
+        let screen = render(&mut app, 80, 24);
+        assert!(row(&screen, 1).starts_with("┌─[7] detail ─"));
+        assert!(row(&screen, 22).starts_with('└'));
+        assert!(row(&screen, 23).starts_with(" 7 detail zoom "));
     }
 
     #[test]
