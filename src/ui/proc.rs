@@ -83,6 +83,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
     {
         let y = inner.y + 1 + u16::try_from(i - app.proc_offset).unwrap_or(u16::MAX);
         let process = &row.process;
+        let load = row.load;
         let on = i == app.selected;
         let pid_colour = if on { theme::MARKED } else { theme::SUBTLE };
         buf.set_string(
@@ -105,7 +106,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
         let name = clip(&process.name, room);
         let name_style = if on {
             Style::new().fg(theme::MARKED).add_modifier(Modifier::BOLD)
-        } else if process.cpu >= 10.0 {
+        } else if load.cpu.max(load.gpu.unwrap_or(0.0)) >= 10.0 {
             Style::new().fg(theme::TEXT)
         } else {
             Style::new().fg(theme::SUBTLE)
@@ -140,32 +141,31 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
             y,
             format!(
                 "{:>6}",
-                if process.memory == 0 {
+                if load.memory == 0 {
                     "-".to_owned()
                 } else {
-                    bytes(process.memory)
+                    bytes(load.memory)
                 }
             ),
             Style::new().fg(theme::FOAM),
         );
-        let (gpu, gpu_colour) = process.gpu.map_or_else(
+        let (gpu, gpu_colour) = load.gpu.map_or_else(
             || ("-".to_owned(), theme::MUTED),
             |gpu| (format!("{gpu:.1}"), level(gpu)),
         );
         buf.set_string(gpu_x, y, format!("{gpu:>6}"), Style::new().fg(gpu_colour));
-        let colour = level(process.cpu);
+        let colour = level(load.cpu);
         buf.set_string(
             cpu_x,
             y,
-            format!("{:>6.1}", process.cpu),
+            format!("{:>6.1}", load.cpu),
             Style::new().fg(colour),
         );
-        let cpu = app.line(process.pid, process.start).cpu;
-        let line = &cpu[cpu.len().saturating_sub(SPARK)..];
+        let line = app.samples(&row.members, SPARK).cpu;
         // An idle process draws no line, so the hundreds of idle rows stay quiet.
         if wide && line.iter().any(|cpu| *cpu >= IDLE) {
             let top = line.iter().fold(SPARK_FLOOR, |a, b| a.max(*b));
-            spark(buf, Rect::new(bar_x + 1, y, BAR - 1, 1), line, top, colour);
+            spark(buf, Rect::new(bar_x + 1, y, BAR - 1, 1), &line, top, colour);
         }
     }
 }
@@ -303,6 +303,18 @@ mod tests {
         app.apply(reading_of(vec![process(1, None, 100.0)]));
         let line = row(&drawn(&mut app, 120, 10), 2);
         assert!(line.contains("100.0") && line.contains("▁█│"), "{line}");
+    }
+
+    #[test]
+    fn a_parent_row_gives_the_figures_of_its_group() {
+        let mut helper = process(2, Some(1), 63.0);
+        helper.gpu = Some(20.0);
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![process(1, None, 3.0), helper]));
+        let line = row(&drawn(&mut app, 120, 10), 2);
+        for figure in ["2.0M", "20.0", "66.0"] {
+            assert!(line.contains(figure), "{figure} in {line}");
+        }
     }
 
     #[test]

@@ -4,7 +4,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
-use crate::app::App;
+use crate::app::{App, LINE};
 use crate::theme;
 use crate::ui::proc::{SPARK_FLOOR, clip};
 use crate::ui::units::{bytes, span};
@@ -95,17 +95,29 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
         .filter(|c| !c.is_empty())
         .unwrap_or("-");
 
-    let line_of = app.line(process.pid, process.start);
+    let line_of = app.samples(&[(process.pid, process.start)], LINE);
+    // A group has figures of its own, so the figures of its process need a name.
+    let group = (row.members.len() > 1).then(|| {
+        let load = row.load;
+        format!(
+            "{} processes · cpu {:.1}% · gpu {} · mem {}",
+            row.members.len(),
+            load.cpu,
+            load.gpu.map_or_else(dash, |g| format!("{g:.1}%")),
+            bytes(load.memory),
+        )
+    });
+    let own = if group.is_some() { "own " } else { "" };
     let cpu_graph = Graph {
-        label: format!("cpu {:.1}%", process.cpu),
+        label: format!("{own}cpu {:.1}%", process.cpu),
         colour: cpu::level(process.cpu),
-        samples: line_of.cpu.to_vec(),
+        samples: line_of.cpu,
         floor: SPARK_FLOOR,
         colours: cpu::GRAPH,
     };
     let mem_graph = Graph {
         label: format!(
-            "mem {}",
+            "{own}mem {}",
             if process.memory == 0 {
                 dash()
             } else {
@@ -113,16 +125,16 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
             }
         ),
         colour: theme::FOAM,
-        samples: line_of.memory.iter().map(|m| *m as f32).collect(),
+        samples: line_of.memory,
         floor: 1.0,
         colours: mem::GRAPH,
     };
     let gpu_graph = Graph {
         label: process
             .gpu
-            .map_or_else(|| "gpu -".to_owned(), |g| format!("gpu {g:.1}%")),
+            .map_or_else(|| format!("{own}gpu -"), |g| format!("{own}gpu {g:.1}%")),
         colour: theme::LEAF,
-        samples: line_of.gpu.to_vec(),
+        samples: line_of.gpu,
         floor: SPARK_FLOOR,
         colours: gpu::GRAPH,
     };
@@ -137,6 +149,9 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
     };
     let name = Style::new().fg(theme::MARKED).add_modifier(Modifier::BOLD);
     line(buf, &process.name, name);
+    if let Some(group) = group {
+        line(buf, &group, Style::new().fg(theme::FOAM));
+    }
     let muted = Style::new().fg(theme::MUTED);
     if inner.height < TALL {
         line(buf, &clip(command, width), muted);
@@ -311,6 +326,20 @@ mod tests {
             facts.contains("parent 1 launchd · dev · up 2d 16h · 27 threads · 1d 14h cpu"),
             "{facts}"
         );
+    }
+
+    #[test]
+    fn a_pane_on_a_group_gives_the_group_and_the_process_alone() {
+        let mut app = app_on_child(false);
+        app.selected = 0;
+        for (width, height) in [(64, 23), (80, 9)] {
+            let shown = text(&drawn(&app, width, height));
+            assert!(
+                shown.contains("2 processes · cpu 195.3% · gpu 0.0% · mem 2.0M"),
+                "{shown}"
+            );
+            assert!(shown.contains("own cpu 0.0%"), "{shown}");
+        }
     }
 
     fn has_braille(text: &str) -> bool {
