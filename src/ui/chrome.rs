@@ -7,21 +7,11 @@ use ratatui::text::{Line, Span};
 
 use crate::app::{App, Mode, TICK};
 use crate::theme;
+use crate::ui::keys::KEYS;
 
 /// The powerline separators. Ghostty and other modern terminals draw them without a Nerd Font.
 const POINT_RIGHT: &str = "\u{e0b0}";
 const POINT_LEFT: &str = "\u{e0b2}";
-
-/// The keys that work now, in the order the footer lists them.
-const KEYS: &[(&str, &str)] = &[
-    ("q", "quit"),
-    ("↑↓", "move"),
-    ("/", "filter"),
-    ("s", "sort"),
-    ("t", "tree"),
-    ("⏎", "fold"),
-    ("k", "kill"),
-];
 
 struct Segment {
     text: String,
@@ -166,8 +156,8 @@ pub fn keys(frame: &mut Frame, area: Rect, app: &App) {
             hint(&mut spans, "y", "yes");
             hint(&mut spans, "any key", "no");
         }
-        Mode::Browse => {
-            for (k, l) in KEYS {
+        Mode::Browse | Mode::Help => {
+            for (k, l) in KEYS.iter().filter_map(|key| key.hint) {
                 hint(&mut spans, k, l);
             }
             if let Some(notice) = &app.notice {

@@ -4,6 +4,7 @@ mod chrome;
 mod cpu;
 mod disk;
 mod gpu;
+mod keys;
 mod layout;
 mod mem;
 mod net;
@@ -31,6 +32,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     gpu::draw(buf, areas.gpu, app);
     proc::draw(buf, areas.proc, app);
     chrome::keys(frame, area, app);
+    if app.mode == crate::app::Mode::Help {
+        keys::draw(frame.buffer_mut(), area);
+    }
 }
 
 #[cfg(test)]
