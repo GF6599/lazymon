@@ -39,7 +39,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
     let note = format!(
         "{filter}{shape} · {} · {} processes",
         view.sort.label(),
-        app.rows.len()
+        app.listed()
     );
     let inner = panel(buf, area, "proc", &note, true);
     let wide = area.width >= NARROW;
@@ -82,14 +82,14 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
         .take(height)
     {
         let y = inner.y + 1 + u16::try_from(i - app.proc_offset).unwrap_or(u16::MAX);
-        let process = &row.process;
+        let process = row.process.as_ref();
         let load = row.load;
         let on = i == app.selected;
         let pid_colour = if on { theme::MARKED } else { theme::SUBTLE };
         buf.set_string(
             inner.x,
             y,
-            format!("{:>6}", process.pid),
+            process.map_or_else(String::new, |p| format!("{:>6}", p.pid)),
             Style::new().fg(pid_colour),
         );
 
@@ -103,11 +103,13 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
         );
         // One cell stays free after the name for the closing bracket.
         let room = usize::from(name_width.saturating_sub(branch_width + 1));
-        let name = clip(&process.name, room);
+        let name = clip(&row.name, room);
         let name_style = if on {
             Style::new().fg(theme::MARKED).add_modifier(Modifier::BOLD)
-        } else if load.cpu.max(load.gpu.unwrap_or(0.0)) >= 10.0 {
+        } else if process.is_some() && load.cpu.max(load.gpu.unwrap_or(0.0)) >= 10.0 {
             Style::new().fg(theme::TEXT)
+        } else if process.is_none() {
+            Style::new().fg(theme::MUTED)
         } else {
             Style::new().fg(theme::SUBTLE)
         };
@@ -119,20 +121,23 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
             buf.set_string(marker_x, y, "[", marker);
             buf.set_string(name_end, y, "]", marker);
         }
-        if row.hidden > 0 {
-            let after = name_end + u16::from(on) + 1;
-            if after < user_x {
+        if row.count > 1 {
+            let after = name_end + 2;
+            if after + 1 < user_x {
                 buf.set_stringn(
                     after,
                     y,
-                    format!("+{}", row.hidden),
-                    usize::from(user_x - after),
+                    format!("{} processes", row.count),
+                    usize::from(user_x - after - 1),
                     Style::new().fg(theme::MUTED),
                 );
             }
         }
 
-        if wide {
+        if row.members.is_empty() {
+            continue;
+        }
+        if let Some(process) = process.filter(|_| wide) {
             let user = clip(or_dash(&process.user), usize::from(USER - 1));
             buf.set_string(user_x, y, user, Style::new().fg(theme::MUTED));
         }
@@ -280,7 +285,22 @@ mod tests {
             process(3, Some(2), 0.0),
         ]));
         let line = row(&drawn(&mut app, 120, 10), 2);
-        assert!(line.contains("p1] +2"), "{line}");
+        assert!(line.contains("p1] 3 processes"), "{line}");
+    }
+
+    #[test]
+    fn a_more_line_has_the_sum_but_no_pid_and_the_title_counts_every_process() {
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![
+            process(71, None, 5.0),
+            process(72, None, 0.0),
+            process(73, None, 0.0),
+        ]));
+        let buf = drawn(&mut app, 120, 10);
+        let line = row(&buf, 3);
+        assert!(line.starts_with("│        +2 more"), "{line}");
+        assert!(line.contains("2.0M"), "{line}");
+        assert!(row(&buf, 0).contains("3 processes"), "{}", row(&buf, 0));
     }
 
     #[test]

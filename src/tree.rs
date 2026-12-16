@@ -1,14 +1,23 @@
-//! Orders the processes for the proc panel: as a tree or as a flat list, sorted, filtered, and
-//! with idle subtrees folded.
+//! Orders the processes for the proc panel: as a tree or as a flat list, sorted and filtered. The
+//! tree ranks each group by its total, folds the quiet ones and limits the children of the rest.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use crate::sample::Process;
 
-/// A subtree whose CPU in total stays under this share of one core, and whose GPU in total stays
-/// under this share of the GPU, counts as idle.
+/// A process under this share of one core counts as idle, and its row draws no sparkline.
 pub const IDLE: f32 = 0.05;
+
+/// The share of one core or of the GPU that earns a process or a group a row of its own. Smaller
+/// ones share a line, or a group with many small children would fill the screen.
+const BUSY: f32 = 1.0;
+
+/// When the rows sort by memory, a group that holds less than this counts as quiet.
+const LIGHT: u64 = 100 << 20;
+
+/// How many children a group shows before the rest share one line.
+const CHILDREN: usize = 5;
 
 /// The order of the rows. The busiest or largest come first, a pid or a name in rising order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -52,8 +61,18 @@ pub struct View {
     pub flat: bool,
     /// Text that a name or a pid must hold. A filter shows a flat list of the matches.
     pub filter: String,
-    /// The pids whose fold the reader turned the other way: open when idle, shut when busy.
-    pub toggled: HashSet<u32>,
+    /// The rows that the reader opened or shut against the default.
+    pub toggled: HashSet<Key>,
+}
+
+/// What a row stands for. It stays the same when the order changes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Key {
+    Process(u32),
+    /// The children of a group past the first ones.
+    More(Box<Key>),
+    /// The quiet groups of the top level.
+    Rest,
 }
 
 /// The CPU and GPU share and the memory of one process or of a group.
@@ -85,21 +104,30 @@ impl Load {
         }
     }
 
-    fn idle(self) -> bool {
-        self.cpu < IDLE && self.gpu.unwrap_or(0.0) < IDLE
+    fn quiet(self, sort: Sort) -> bool {
+        match sort {
+            Sort::Memory => self.memory < LIGHT,
+            _ => self.cpu < BUSY && self.gpu.unwrap_or(0.0) < BUSY,
+        }
     }
 }
 
-/// One line of the list: a process, the branch drawing before its name, and how many
-/// descendants its fold hides.
+/// One line of the list: a process with its group, or a line that stands for several groups.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
-    pub process: Process,
+    pub key: Key,
+    /// `None` on a line that stands for several groups.
+    pub process: Option<Process>,
+    /// The name of the process, with the idle parents that lead only to it before it.
+    pub name: String,
+    /// The lines of the tree before the name.
     pub branch: String,
-    pub hidden: usize,
+    /// The process and its descendants, without the parents in `name`.
+    pub count: usize,
     /// The load of the whole group in the tree, of the process alone in a flat list.
     pub load: Load,
-    /// The pid and the start time of each process that `load` counts.
+    /// The pid and the start time of each process that `load` counts. Empty on the line that
+    /// shuts a group again.
     pub members: Vec<(u32, u64)>,
 }
 
@@ -120,9 +148,11 @@ pub fn rows(processes: &[Process], steady: &[Load], view: &View) -> Vec<Row> {
         return list
             .into_iter()
             .map(|process| Row {
-                process: process.clone(),
+                key: Key::Process(process.pid),
+                process: Some(process.clone()),
+                name: process.name.clone(),
                 branch: String::new(),
-                hidden: 0,
+                count: 1,
                 load: Load::of(process),
                 members: vec![(process.pid, process.start)],
             })
@@ -167,14 +197,13 @@ pub fn rows(processes: &[Process], steady: &[Load], view: &View) -> Vec<Row> {
     }
     let tree = Tree {
         processes,
+        steady,
         children: &children,
         totals: &totals,
-        toggled: &view.toggled,
+        view,
     };
-    let mut rows = Vec::with_capacity(processes.len());
-    for &root in &roots {
-        tree.walk(root, "", None, &mut rows);
-    }
+    let mut rows = Vec::new();
+    tree.top(&roots, &mut rows);
     rows
 }
 
@@ -208,58 +237,158 @@ fn subtree(i: usize, loads: &[Load], children: &[Vec<usize>], totals: &mut [Opti
 
 struct Tree<'a> {
     processes: &'a [Process],
+    steady: &'a [Load],
     children: &'a [Vec<usize>],
     totals: &'a [Option<Load>],
-    toggled: &'a HashSet<u32>,
+    view: &'a View,
 }
 
 impl Tree<'_> {
-    /// Adds `i` and, unless its fold is shut, its descendants. `last` is `None` for a root,
-    /// else whether `i` is the youngest of its siblings.
-    fn walk(&self, i: usize, indent: &str, last: Option<bool>, rows: &mut Vec<Row>) {
-        let (branch, below) = match last {
-            None => (String::new(), String::new()),
-            Some(true) => (format!("{indent}└─"), format!("{indent}  ")),
-            Some(false) => (format!("{indent}├─"), format!("{indent}│ ")),
-        };
-        let process = &self.processes[i];
-        let idle = self.totals[i].unwrap_or_default().idle();
-        let shut = !self.children[i].is_empty() && idle != self.toggled.contains(&process.pid);
-        let mut group = Vec::new();
-        self.gather(i, &mut group);
-        rows.push(Row {
-            process: process.clone(),
-            branch,
-            hidden: if shut { group.len() - 1 } else { 0 },
-            load: group
-                .iter()
-                .map(|&member| Load::of(&self.processes[member]))
-                .fold(Load::default(), Load::plus),
-            members: group
-                .iter()
-                .map(|&member| (self.processes[member].pid, self.processes[member].start))
-                .collect(),
-        });
-        if shut {
-            return;
-        }
-        let count = self.children[i].len();
-        for (n, &child) in self.children[i].iter().enumerate() {
-            self.walk(child, &below, Some(n + 1 == count), rows);
+    /// Adds the groups of the top level: every busy one, then one line for the quiet ones.
+    fn top(&self, roots: &[usize], rows: &mut Vec<Row>) {
+        let busy = self.busy(roots);
+        self.list(roots, &busy, &Key::Rest, None, rows);
+    }
+
+    /// Adds the children of `key` under it, unless the group is shut.
+    fn below(&self, children: &[usize], key: &Key, indent: &str, rows: &mut Vec<Row>) {
+        let mut first = self.busy(children);
+        if first.is_empty() == self.view.toggled.contains(key) {
+            // The reader opened a quiet group, so its first children show although none is busy.
+            if first.is_empty() {
+                first = children.to_vec();
+            }
+            first.truncate(CHILDREN);
+            let more = Key::More(Box::new(key.clone()));
+            self.list(children, &first, &more, Some(indent), rows);
         }
     }
 
-    /// Adds `i` and all its descendants to `group`.
-    fn gather(&self, i: usize, group: &mut Vec<usize>) {
-        group.push(i);
-        for &child in &self.children[i] {
-            self.gather(child, group);
+    /// Adds the `first` of `all`, and the line `more` that stands for the others. `indent` is
+    /// `None` at the top level, which draws no branches.
+    fn list(
+        &self,
+        all: &[usize],
+        first: &[usize],
+        more: &Key,
+        indent: Option<&str>,
+        rows: &mut Vec<Row>,
+    ) {
+        let rest: Vec<usize> = all.iter().copied().filter(|i| !first.contains(i)).collect();
+        // A lone quiet group takes one row, the same as the line that would stand for it.
+        let spare = match rest[..] {
+            [one] => self.total(one).quiet(self.view.sort),
+            _ => rest.is_empty(),
+        };
+        let open = self.view.toggled.contains(more);
+        let shown = if spare || open || first.is_empty() {
+            all
+        } else {
+            first
+        };
+        let line = !spare && !first.is_empty();
+        for (n, &i) in shown.iter().enumerate() {
+            let last = n + 1 == shown.len() && !line;
+            self.walk(i, indent.map(|indent| (indent, last)), rows);
         }
+        if !line {
+            return;
+        }
+        let branch = indent.map_or_else(String::new, |indent| format!("{indent}└─"));
+        let group = if open { Vec::new() } else { self.group(&rest) };
+        let name = if open {
+            "− fewer".to_owned()
+        } else {
+            format!("+{} more", group.len())
+        };
+        rows.push(self.row(more.clone(), None, name, branch, 1, &group));
+    }
+
+    /// Adds the process `i` with its group. `place` is the indent of its siblings and whether
+    /// it is the last of them, or `None` at the top level.
+    fn walk(&self, mut i: usize, place: Option<(&str, bool)>, rows: &mut Vec<Row>) {
+        let (branch, below) = match place {
+            None => (String::new(), String::new()),
+            Some((indent, true)) => (format!("{indent}└─"), format!("{indent}  ")),
+            Some((indent, false)) => (format!("{indent}├─"), format!("{indent}│ ")),
+        };
+        let group = self.group(&[i]);
+        let mut name = self.processes[i].name.clone();
+        let mut parents = 0;
+        while let [only] = self.children[i][..]
+            && self.steady[i].quiet(self.view.sort)
+            && !self.total(only).quiet(self.view.sort)
+        {
+            i = only;
+            parents += 1;
+            name = format!("{name} › {}", self.processes[i].name);
+        }
+        let process = &self.processes[i];
+        let key = Key::Process(process.pid);
+        let count = group.len() - parents;
+        rows.push(self.row(
+            key.clone(),
+            Some(process.clone()),
+            name,
+            branch,
+            count,
+            &group,
+        ));
+        self.below(&self.children[i], &key, &below, rows);
+    }
+
+    fn row(
+        &self,
+        key: Key,
+        process: Option<Process>,
+        name: String,
+        branch: String,
+        count: usize,
+        group: &[usize],
+    ) -> Row {
+        let members = group.iter().map(|&i| &self.processes[i]);
+        Row {
+            key,
+            process,
+            name,
+            branch,
+            count,
+            load: members
+                .clone()
+                .map(Load::of)
+                .fold(Load::default(), Load::plus),
+            members: members.map(|p| (p.pid, p.start)).collect(),
+        }
+    }
+
+    fn total(&self, i: usize) -> Load {
+        self.totals[i].unwrap_or_default()
+    }
+
+    fn busy(&self, groups: &[usize]) -> Vec<usize> {
+        groups
+            .iter()
+            .copied()
+            .filter(|&i| !self.total(i).quiet(self.view.sort))
+            .collect()
+    }
+
+    /// `roots` and all their descendants.
+    fn group(&self, roots: &[usize]) -> Vec<usize> {
+        let mut group = roots.to_vec();
+        let mut next = 0;
+        while let Some(&i) = group.get(next) {
+            group.extend(&self.children[i]);
+            next += 1;
+        }
+        group
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     fn process(pid: u32, parent: Option<u32>, cpu: f32) -> Process {
@@ -306,17 +435,16 @@ mod tests {
     #[test]
     fn the_memory_sort_ranks_a_group_by_its_total() {
         let mut big = process(1, None, 0.0);
-        big.memory = 5;
+        big.memory = 2 * LIGHT;
         let mut child = process(3, Some(2), 1.0);
-        child.memory = 6;
+        child.memory = 3 * LIGHT;
+        let mut parent = process(2, None, 0.0);
+        parent.memory = LIGHT;
         let view = View {
             sort: Sort::Memory,
             ..View::default()
         };
-        assert_eq!(
-            pids(&rows(&[big, process(2, None, 0.0), child], &view)),
-            vec![2, 3, 1]
-        );
+        assert_eq!(pids(&rows(&[big, parent, child], &view)), vec![2, 3, 1]);
     }
 
     #[test]
@@ -356,12 +484,121 @@ mod tests {
 
     fn order(rows: &[Row]) -> Vec<(u32, &str)> {
         rows.iter()
-            .map(|r| (r.process.pid, r.branch.as_str()))
+            .filter_map(|r| Some((r.process.as_ref()?.pid, r.branch.as_str())))
             .collect()
     }
 
     fn pids(rows: &[Row]) -> Vec<u32> {
-        rows.iter().map(|r| r.process.pid).collect()
+        order(rows).into_iter().map(|(pid, _)| pid).collect()
+    }
+
+    fn names(rows: &[Row]) -> Vec<&str> {
+        rows.iter().map(|r| r.name.as_str()).collect()
+    }
+
+    /// Pid 1 with `busy` children that use CPU, the highest pid the most, and `idle` ones.
+    fn family(busy: u32, idle: u32) -> Vec<Process> {
+        let child = |n: u32| {
+            let cpu = if n < busy { (n + 1) as f32 } else { 0.0 };
+            process(10 + n, Some(1), cpu)
+        };
+        std::iter::once(process(1, None, 1.0))
+            .chain((0..busy + idle).map(child))
+            .collect()
+    }
+
+    fn toggled(keys: impl IntoIterator<Item = Key>) -> View {
+        View {
+            toggled: keys.into_iter().collect(),
+            ..View::default()
+        }
+    }
+
+    #[test]
+    fn a_parent_shows_its_five_busiest_children_and_the_sum_of_the_rest() {
+        let rows = tree(&family(7, 3));
+        assert_eq!(
+            names(&rows),
+            ["p1", "p16", "p15", "p14", "p13", "p12", "+5 more"]
+        );
+        let more = rows.last().unwrap();
+        assert_eq!((more.load.cpu, more.load.memory), (3.0, 5));
+        assert_eq!(more.branch, "└─");
+        assert_eq!(more.process, None);
+        assert_eq!(rows[0].count, 11);
+    }
+
+    #[test]
+    fn a_group_of_small_children_stays_shut() {
+        let mut processes = vec![process(1, None, 9.0)];
+        processes.extend((2..6).map(|n| process(n, Some(1), 0.9)));
+        let rows = tree(&processes);
+        assert_eq!(names(&rows), ["p1"]);
+        assert_eq!(rows[0].count, 5);
+    }
+
+    #[test]
+    fn the_more_line_opens_the_rest_and_closes_it_again() {
+        let more = Key::More(Box::new(Key::Process(1)));
+        assert_eq!(tree(&family(7, 3)).last().unwrap().key, more);
+        let rows = rows(&family(7, 3), &toggled([more.clone()]));
+        assert_eq!(rows.len(), 12);
+        let last = rows.last().unwrap();
+        assert_eq!((last.name.as_str(), &last.key), ("− fewer", &more));
+        assert!(last.members.is_empty());
+    }
+
+    #[test]
+    fn one_idle_child_takes_the_line_that_would_count_it() {
+        assert_eq!(names(&tree(&family(2, 1))), ["p1", "p11", "p10", "p12"]);
+    }
+
+    #[test]
+    fn the_top_level_shows_every_busy_group_and_counts_the_idle_ones() {
+        let mut processes: Vec<Process> = (1..=8).map(|n| process(n, None, n as f32)).collect();
+        processes.extend((20..24).map(|n| process(n, None, 0.0)));
+        let shown = tree(&processes);
+        assert_eq!(shown.len(), 9);
+        let rest = shown.last().unwrap();
+        assert_eq!((rest.name.as_str(), &rest.key), ("+4 more", &Key::Rest));
+        assert_eq!(rows(&processes, &toggled([Key::Rest])).len(), 13);
+    }
+
+    #[test]
+    fn a_chain_of_idle_parents_takes_one_row() {
+        let rows = tree(&[
+            process(1, None, 2.0),
+            process(2, Some(1), 0.0),
+            process(3, Some(2), 0.0),
+            process(4, Some(3), 9.0),
+            process(5, Some(4), 0.0),
+        ]);
+        assert_eq!(names(&rows), ["p1", "p2 › p3 › p4"]);
+        assert_eq!(rows[1].key, Key::Process(4));
+        assert_eq!(
+            rows[1].count, 2,
+            "p4 and its child, not the parents in the name"
+        );
+        assert_eq!(rows[1].members.len(), 4);
+    }
+
+    #[test]
+    fn an_idle_group_opens_by_hand() {
+        let rows = rows(&family(0, 3), &toggled([Key::Process(1)]));
+        assert_eq!(rows.len(), 4);
+    }
+
+    #[test]
+    fn the_memory_sort_keeps_an_idle_group_that_holds_much_memory() {
+        let mut idle = process(2, None, 0.0);
+        idle.memory = LIGHT;
+        let small = (5..8).map(|n| process(n, None, 1.0));
+        let processes: Vec<Process> = std::iter::once(idle).chain(small).collect();
+        let view = View {
+            sort: Sort::Memory,
+            ..View::default()
+        };
+        assert_eq!(names(&rows(&processes, &view)), ["p2", "+3 more"]);
     }
 
     #[test]
@@ -408,7 +645,7 @@ mod tests {
     fn an_idle_parent_of_a_busy_child_sorts_before_an_idle_parent_of_idle_children() {
         let rows = tree(&[
             process(1, None, 0.0),
-            process(2, None, 0.0),
+            process(2, None, 1.0),
             process(3, Some(2), 80.0),
         ]);
         assert_eq!(order(&rows), vec![(2, ""), (3, "└─"), (1, "")]);
@@ -423,17 +660,16 @@ mod tests {
             process(4, None, 3.0),
         ]);
         assert_eq!(pids(&rows), vec![4, 1]);
-        assert_eq!(rows[1].hidden, 2);
-        assert_eq!(rows[0].hidden, 0);
+        assert_eq!(rows[1].count, 3);
+        assert_eq!(rows[0].count, 1);
     }
 
     #[test]
     fn a_subtree_that_uses_only_the_gpu_stays_open() {
         let mut child = process(2, Some(1), 0.0);
         child.gpu = Some(30.0);
-        let rows = tree(&[process(1, None, 0.0), child]);
+        let rows = tree(&[process(1, None, 1.0), child]);
         assert_eq!(pids(&rows), vec![1, 2]);
-        assert_eq!(rows[0].hidden, 0);
     }
 
     #[test]
@@ -445,7 +681,7 @@ mod tests {
             ..View::default()
         };
         let rows = rows(
-            &[process(1, None, 5.0), process(2, None, 0.0), child],
+            &[process(1, None, 5.0), process(2, None, 1.0), child],
             &view,
         );
         assert_eq!(pids(&rows), vec![2, 3, 1]);
@@ -468,16 +704,12 @@ mod tests {
         let processes = [
             process(1, None, 0.0),
             process(2, Some(1), 0.0),
-            process(3, None, 0.0),
+            process(3, None, 1.0),
             process(4, Some(3), 9.0),
         ];
-        let view = View {
-            toggled: HashSet::from([1, 3]),
-            ..View::default()
-        };
-        let rows = rows(&processes, &view);
+        let rows = rows(&processes, &toggled([Key::Process(1), Key::Process(3)]));
         assert_eq!(pids(&rows), vec![3, 1, 2]);
-        assert_eq!(rows[0].hidden, 1);
+        assert_eq!(rows[0].count, 2);
     }
 
     #[test]

@@ -6,6 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 
 use crate::app::{App, LINE};
 use crate::theme;
+use crate::tree::{Load, Row};
 use crate::ui::proc::{SPARK_FLOOR, clip};
 use crate::ui::units::{bytes, span};
 use crate::ui::widgets::{braille, panel};
@@ -58,16 +59,104 @@ impl Graph<'_> {
     }
 }
 
+/// The three graphs of the pane.
+struct Graphs {
+    cpu: Graph<'static>,
+    mem: Graph<'static>,
+    gpu: Graph<'static>,
+}
+
+impl Graphs {
+    /// The graphs of `members` added up. `load` is their load of now, and `of` goes before each
+    /// label.
+    fn new(app: &App, of: &str, load: Load, members: &[(u32, u64)]) -> Self {
+        let line = app.samples(members, LINE);
+        let memory = if load.memory == 0 {
+            "-".to_owned()
+        } else {
+            bytes(load.memory)
+        };
+        let gpu = load
+            .gpu
+            .map_or_else(|| "-".to_owned(), |g| format!("{g:.1}%"));
+        Self {
+            cpu: Graph {
+                label: format!("{of}cpu {:.1}%", load.cpu),
+                colour: cpu::level(load.cpu),
+                samples: line.cpu,
+                floor: SPARK_FLOOR,
+                colours: cpu::GRAPH,
+            },
+            mem: Graph {
+                label: format!("{of}mem {memory}"),
+                colour: theme::FOAM,
+                samples: line.memory,
+                floor: 1.0,
+                colours: mem::GRAPH,
+            },
+            gpu: Graph {
+                label: format!("{of}gpu {gpu}"),
+                colour: theme::LEAF,
+                samples: line.gpu,
+                floor: SPARK_FLOOR,
+                colours: gpu::GRAPH,
+            },
+        }
+    }
+
+    /// The CPU and the memory beside each other, for a low pane.
+    fn side_by_side(&self, buf: &mut Buffer, area: Rect) {
+        if area.height < 2 || area.width < 4 {
+            return;
+        }
+        let half = area.width / 2;
+        let mut left = area;
+        left.width = half - 1;
+        let mut right = area;
+        right.x += half;
+        right.width -= half;
+        self.cpu.draw(buf, left, "");
+        self.mem.draw(buf, right, "");
+    }
+
+    /// All three under each other, or the CPU alone where the rows run out.
+    fn stacked(&self, buf: &mut Buffer, area: Rect) {
+        let note = format!("last {} min", crate::app::LINE_SPAN.as_secs() / 60);
+        if area.height < 2 {
+            return;
+        }
+        if area.height < 2 * SMALL_GRAPH + 2 {
+            self.cpu.draw(buf, area, &note);
+            return;
+        }
+        let mut place = area;
+        place.height = area.height - 2 * SMALL_GRAPH;
+        self.cpu.draw(buf, place, &note);
+        place.y = place.bottom();
+        place.height = SMALL_GRAPH;
+        self.mem.draw(buf, place, "");
+        place.y = place.bottom();
+        self.gpu.draw(buf, place, "");
+    }
+}
+
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
     let Some(row) = app.rows.get(app.selected) else {
         panel(buf, area, "detail", "", false);
         return;
     };
-    let process = &row.process;
-    let inner = panel(buf, area, "detail", &process.pid.to_string(), false);
-    if inner.is_empty() {
+    let title = row
+        .process
+        .as_ref()
+        .map_or_else(String::new, |p| p.pid.to_string());
+    let inner = panel(buf, area, "detail", &title, false);
+    if inner.is_empty() || row.members.is_empty() {
         return;
     }
+    let Some(process) = &row.process else {
+        several(buf, inner, app, row);
+        return;
+    };
     let detail = app.selected_detail();
     let dash = || "-".to_owned();
     let parent = process
@@ -95,49 +184,14 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
         .filter(|c| !c.is_empty())
         .unwrap_or("-");
 
-    let line_of = app.samples(&[(process.pid, process.start)], LINE);
     // A group has figures of its own, so the figures of its process need a name.
-    let group = (row.members.len() > 1).then(|| {
-        let load = row.load;
-        format!(
-            "{} processes · cpu {:.1}% · gpu {} · mem {}",
-            row.members.len(),
-            load.cpu,
-            load.gpu.map_or_else(dash, |g| format!("{g:.1}%")),
-            bytes(load.memory),
-        )
-    });
-    let own = if group.is_some() { "own " } else { "" };
-    let cpu_graph = Graph {
-        label: format!("{own}cpu {:.1}%", process.cpu),
-        colour: cpu::level(process.cpu),
-        samples: line_of.cpu,
-        floor: SPARK_FLOOR,
-        colours: cpu::GRAPH,
-    };
-    let mem_graph = Graph {
-        label: format!(
-            "{own}mem {}",
-            if process.memory == 0 {
-                dash()
-            } else {
-                bytes(process.memory)
-            }
-        ),
-        colour: theme::FOAM,
-        samples: line_of.memory,
-        floor: 1.0,
-        colours: mem::GRAPH,
-    };
-    let gpu_graph = Graph {
-        label: process
-            .gpu
-            .map_or_else(|| format!("{own}gpu -"), |g| format!("{own}gpu {g:.1}%")),
-        colour: theme::LEAF,
-        samples: line_of.gpu,
-        floor: SPARK_FLOOR,
-        colours: gpu::GRAPH,
-    };
+    let group = (row.members.len() > 1).then(|| summary(row));
+    let graphs = Graphs::new(
+        app,
+        if group.is_some() { "own " } else { "" },
+        Load::of(process),
+        &[(process.pid, process.start)],
+    );
 
     let width = usize::from(inner.width);
     let mut y = inner.y;
@@ -159,26 +213,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
             format!("parent {parent} · {user} · up {started} · {threads} threads · {cpu_time} cpu");
         line(buf, &facts, Style::new().fg(theme::SUBTLE));
         let rest = Rect::new(inner.x, y, inner.width, inner.bottom().saturating_sub(y));
-        if rest.height >= 2 {
-            let half = rest.width / 2;
-            cpu_graph.draw(
-                buf,
-                Rect {
-                    width: half - 1,
-                    ..rest
-                },
-                "",
-            );
-            mem_graph.draw(
-                buf,
-                Rect {
-                    x: rest.x + half,
-                    width: rest.width - half,
-                    ..rest
-                },
-                "",
-            );
-        }
+        graphs.side_by_side(buf, rest);
         return;
     }
     let chars: Vec<char> = clip(command, width * COMMAND_LINES).chars().collect();
@@ -210,7 +245,13 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
             usize::from(LABEL),
             Style::new().fg(theme::SUBTLE),
         );
-        buf.set_stringn(x + LABEL, at, value, room, Style::new().fg(theme::TEXT));
+        buf.set_stringn(
+            x + LABEL,
+            at,
+            clip(&value, room),
+            room,
+            Style::new().fg(theme::TEXT),
+        );
     }
     // The graphs start one row under the facts.
     let top = facts_y + 4;
@@ -220,34 +261,45 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
         inner.width,
         inner.bottom().saturating_sub(top),
     );
-    let note = format!("last {} min", crate::app::LINE_SPAN.as_secs() / 60);
-    if rest.height >= 2 * SMALL_GRAPH + 2 {
-        let cpu_rows = rest.height - 2 * SMALL_GRAPH;
-        cpu_graph.draw(
-            buf,
-            Rect {
-                height: cpu_rows,
-                ..rest
-            },
-            &note,
-        );
-        let mem_area = Rect {
-            y: rest.y + cpu_rows,
-            height: SMALL_GRAPH,
-            ..rest
-        };
-        mem_graph.draw(buf, mem_area, "");
-        gpu_graph.draw(
-            buf,
-            Rect {
-                y: mem_area.bottom(),
-                ..mem_area
-            },
-            "",
-        );
-    } else if rest.height >= 2 {
-        cpu_graph.draw(buf, rest, &note);
+    graphs.stacked(buf, rest);
+}
+
+/// The pane of a line that stands for several groups: its name, its sum and its graphs.
+fn several(buf: &mut Buffer, inner: Rect, app: &App, row: &Row) {
+    let width = usize::from(inner.width);
+    let name = Style::new().fg(theme::MARKED).add_modifier(Modifier::BOLD);
+    buf.set_stringn(inner.x, inner.y, &row.name, width, name);
+    if inner.height < 2 {
+        return;
     }
+    let figures = Style::new().fg(theme::FOAM);
+    buf.set_stringn(inner.x, inner.y + 1, summary(row), width, figures);
+    let graphs = Graphs::new(app, "", row.load, &row.members);
+    let gap = if inner.height < TALL { 2 } else { 3 };
+    let rest = Rect::new(
+        inner.x,
+        inner.y + gap,
+        inner.width,
+        inner.height.saturating_sub(gap),
+    );
+    if inner.height < TALL {
+        graphs.side_by_side(buf, rest);
+    } else {
+        graphs.stacked(buf, rest);
+    }
+}
+
+/// The figures of the whole group of a row on one line.
+fn summary(row: &Row) -> String {
+    let load = row.load;
+    format!(
+        "{} processes · cpu {:.1}% · gpu {} · mem {}",
+        row.members.len(),
+        load.cpu,
+        load.gpu
+            .map_or_else(|| "-".to_owned(), |g| format!("{g:.1}%")),
+        bytes(load.memory),
+    )
 }
 
 #[cfg(test)]
@@ -264,7 +316,7 @@ mod tests {
         let mut app = App::new("host".into());
         let mut child = process(1224, Some(1), 195.3);
         child.name = "VirtualMachine".into();
-        let mut root = process(1, None, 0.0);
+        let mut root = process(1, None, 1.0);
         root.name = "launchd".into();
         for _ in 0..20 {
             app.apply(reading_of(vec![root.clone(), child.clone()]));
@@ -335,11 +387,32 @@ mod tests {
         for (width, height) in [(64, 23), (80, 9)] {
             let shown = text(&drawn(&app, width, height));
             assert!(
-                shown.contains("2 processes · cpu 195.3% · gpu 0.0% · mem 2.0M"),
+                shown.contains("2 processes · cpu 196.3% · gpu 0.0% · mem 2.0M"),
                 "{shown}"
             );
-            assert!(shown.contains("own cpu 0.0%"), "{shown}");
+            assert!(shown.contains("own cpu 1.0%"), "{shown}");
         }
+    }
+
+    #[test]
+    fn a_pane_on_a_more_line_gives_the_sum_of_its_groups() {
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![
+            process(1, None, 5.0),
+            process(2, None, 0.0),
+            process(3, None, 0.0),
+        ]));
+        app.selected = 1;
+        for (width, height) in [(64, 23), (80, 9), (20, 3)] {
+            let buf = drawn(&app, width, height);
+            assert!(row(&buf, 1).contains("+2 more"), "{}", text(&buf));
+        }
+        let shown = text(&drawn(&app, 64, 23));
+        assert!(shown.contains("2 processes · cpu 0.0%"), "{shown}");
+        assert!(
+            !shown.contains("parent") && !shown.contains("own"),
+            "{shown}"
+        );
     }
 
     fn has_braille(text: &str) -> bool {

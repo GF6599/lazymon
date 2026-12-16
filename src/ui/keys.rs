@@ -65,7 +65,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         keys: "Enter",
-        action: "Open or close the fold of the selected process",
+        action: "Open or close the selected group or the line of the rest",
         hint: Some(("⏎", "fold")),
     },
     Key {
