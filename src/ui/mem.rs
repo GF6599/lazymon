@@ -13,6 +13,7 @@ use crate::ui::widgets::{braille, meter, pane};
 pub fn graph_colours(theme: &Palette) -> Vec<Color> {
     vec![theme.pine, theme.foam]
 }
+
 const LABEL: u16 = 6;
 const VALUE: u16 = 7;
 

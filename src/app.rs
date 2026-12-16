@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use ratatui::layout::{Position, Rect};
 
 use crate::sample::{Detail, HISTORY, History, Process, Reading, Sample};
-use crate::theme::{Palette, ROSE_PINE};
+use crate::theme::{self, Palette, ROSE_PINE};
 use crate::tree::{self, Key, Load, Row, View};
 
 /// How often the monitor takes a sample and redraws.
@@ -212,6 +212,8 @@ pub struct App {
     lines: HashMap<(u32, u64), Samples>,
     pub view: View,
     pub theme: &'static Palette,
+    /// Whether the reader chose `theme` since the loop last saved it.
+    pub save_theme: bool,
     pub shown: Shown,
     /// The pane that has the keys.
     pub focus: Pane,
@@ -287,6 +289,7 @@ impl App {
             lines: HashMap::new(),
             view: View::default(),
             theme: &ROSE_PINE,
+            save_theme: false,
             shown: Shown::default(),
             focus: Pane::Proc,
             areas: [Rect::default(); Pane::ALL.len()],
@@ -729,6 +732,11 @@ impl App {
                 self.view.shape = self.view.shape.next();
                 self.rebuild();
             }
+            KeyCode::Char('T') => {
+                self.theme = theme::after(self.theme);
+                self.save_theme = true;
+                self.notice = Some(format!("theme {}", self.theme.name));
+            }
             _ if self.focus.lists() => self.on_list_key(code, prefix),
             KeyCode::Char('h') | KeyCode::Left => self.read_back(STEP),
             KeyCode::Char('l') | KeyCode::Right => self.read_back(-STEP),
@@ -1020,6 +1028,29 @@ pub(crate) mod tests {
         press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
         press_char(&mut app, '1');
         assert_eq!(app.sample(Pane::Cpu).map(|sample| sample.cpu), Some(40.0));
+    }
+
+    #[test]
+    fn capital_t_goes_around_the_themes_and_names_each() {
+        let mut app = on_a_wide_screen();
+        let mut names = Vec::new();
+        for _ in 0..5 {
+            press_char(&mut app, 'T');
+            assert!(std::mem::take(&mut app.save_theme));
+            let notice = app.notice.clone().unwrap_or_default();
+            assert_eq!(notice, format!("theme {}", app.theme.name));
+            names.push(app.theme.name);
+        }
+        assert_eq!(
+            names,
+            [
+                "catppuccin-mocha",
+                "tokyo-night",
+                "gruvbox-dark",
+                "nord",
+                "rose-pine"
+            ]
+        );
     }
 
     #[test]
