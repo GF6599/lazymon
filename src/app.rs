@@ -1,6 +1,6 @@
 //! The state of the monitor. Keys change it, and the interface reads it.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -9,6 +9,13 @@ use crate::tree::{self, Row, View};
 
 /// How often the monitor takes a sample and redraws.
 pub const TICK: Duration = Duration::from_millis(500);
+/// The time of the sample after the one due at `due`, read at `now`. A loop that fell behind,
+/// such as after the Mac slept, starts again one tick from now instead of catching up.
+pub fn next_tick(due: Instant, now: Instant) -> Instant {
+    let next = due + TICK;
+    if next <= now { now + TICK } else { next }
+}
+
 /// How far Page Up and Page Down move the selection.
 const PAGE: isize = 10;
 
@@ -402,6 +409,19 @@ pub(crate) mod tests {
 
     fn press(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
         app.on_key(KeyEvent::new(code, modifiers));
+    }
+
+    #[test]
+    fn the_next_tick_follows_the_last_one_when_the_loop_keeps_up() {
+        let due = Instant::now();
+        assert_eq!(next_tick(due, due + TICK / 5), due + TICK);
+    }
+
+    #[test]
+    fn the_next_tick_starts_from_now_after_the_loop_fell_behind() {
+        let due = Instant::now();
+        let now = due + Duration::from_secs(3600);
+        assert_eq!(next_tick(due, now), now + TICK);
     }
 
     #[test]

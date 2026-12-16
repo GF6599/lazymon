@@ -76,7 +76,7 @@ fn run() -> std::io::Result<()> {
             }
             if Instant::now() >= next {
                 app.apply(sampler.read());
-                next += app::TICK;
+                next = app::next_tick(next, Instant::now());
             }
         }
     })();
