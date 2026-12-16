@@ -112,13 +112,24 @@ impl View {
 /// What a row stands for. It stays the same when the order changes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Key {
-    Process(u32),
+    Process((u32, u64)),
     /// The header of an app whose parts have no parent in common.
     App(String),
     /// The children of a group past the first ones.
     More(Box<Key>),
     /// The quiet groups of the top level.
     Rest,
+}
+
+impl Key {
+    /// A process fold and its line of extra children expire together.
+    pub fn process_owner(&self) -> Option<(u32, u64)> {
+        match self {
+            Self::Process(process) => Some(*process),
+            Self::More(parent) => parent.process_owner(),
+            Self::App(_) | Self::Rest => None,
+        }
+    }
 }
 
 /// The CPU and GPU share and the memory of one process or of a group.
@@ -209,7 +220,7 @@ pub fn rows(processes: &[Process], steady: &[Load], view: &View) -> Vec<Row> {
         return list
             .into_iter()
             .map(|process| Row {
-                key: Key::Process(process.pid),
+                key: Key::Process((process.pid, process.start)),
                 process: Some(process.clone()),
                 head: false,
                 name: process.name.clone(),
@@ -536,7 +547,7 @@ impl Tree<'_> {
             name = format!("{name} › {}", self.processes[i].name);
         }
         let process = &self.processes[i];
-        let key = Key::Process(process.pid);
+        let key = Key::Process((process.pid, process.start));
         let count = group.len() - parents;
         rows.push(self.row(
             key.clone(),
@@ -846,7 +857,7 @@ mod tests {
     #[test]
     fn the_header_of_an_app_with_one_main_process_is_that_process() {
         let rows = rows(&machine(), &apps());
-        assert_eq!(rows[0].key, Key::Process(20));
+        assert_eq!(rows[0].key, Key::Process((20, 0)));
         assert_eq!(rows[0].load.cpu, 32.0);
     }
 
@@ -926,7 +937,7 @@ mod tests {
 
     #[test]
     fn the_more_line_opens_the_rest_and_closes_it_again() {
-        let more = Key::More(Box::new(Key::Process(1)));
+        let more = Key::More(Box::new(Key::Process((1, 0))));
         assert_eq!(tree(&family(7, 3)).last().unwrap().key, more);
         let rows = rows(&family(7, 3), &toggled([more.clone()]));
         assert_eq!(rows.len(), 12);
@@ -961,7 +972,7 @@ mod tests {
             process(5, Some(4), 0.0),
         ]);
         assert_eq!(names(&rows), ["p1", "p2 › p3 › p4"]);
-        assert_eq!(rows[1].key, Key::Process(4));
+        assert_eq!(rows[1].key, Key::Process((4, 0)));
         assert_eq!(
             rows[1].count, 2,
             "p4 and its child, not the parents in the name"
@@ -971,7 +982,7 @@ mod tests {
 
     #[test]
     fn an_idle_group_opens_by_hand() {
-        let rows = rows(&family(0, 3), &toggled([Key::Process(1)]));
+        let rows = rows(&family(0, 3), &toggled([Key::Process((1, 0))]));
         assert_eq!(rows.len(), 4);
     }
 
@@ -1094,7 +1105,10 @@ mod tests {
             process(3, None, 1.0),
             process(4, Some(3), 9.0),
         ];
-        let rows = rows(&processes, &toggled([Key::Process(1), Key::Process(3)]));
+        let rows = rows(
+            &processes,
+            &toggled([Key::Process((1, 0)), Key::Process((3, 0))]),
+        );
         assert_eq!(pids(&rows), vec![3, 1, 2]);
         assert_eq!(rows[0].count, 2);
     }

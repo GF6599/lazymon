@@ -325,7 +325,12 @@ impl App {
             keep(&mut samples.gpu, p.gpu.unwrap_or(0.0));
             lines.insert(key, samples);
         }
+        self.view.toggled.retain(|key| {
+            key.process_owner()
+                .is_none_or(|owner| lines.contains_key(&owner))
+        });
         self.lines = lines;
+
         self.uptime = reading.uptime;
         self.load = reading.load;
         if let Mode::Confirm { pid, start, .. } = self.mode
@@ -389,11 +394,10 @@ impl App {
             self.selected = index;
             return;
         }
-        let running = self
-            .processes
-            .iter()
-            .find(|p| Key::Process(p.pid) == *key)
-            .map(|p| (p.pid, p.start));
+        let running = match key {
+            Key::Process(process) if self.lines.contains_key(process) => Some(*process),
+            _ => None,
+        };
         // A process inside a fold or a `more` line selects the smallest row that holds it, and
         // gets the selection back when it has a row again.
         let holder = running.and_then(|process| {
@@ -1399,9 +1403,9 @@ pub(crate) mod tests {
         let mut app = App::new("host".into());
         hold(&mut app, 30.0, 20.0, 10.0);
         app.apply(three_roots(30.0, 20.0, 90.0));
-        assert_eq!(app.rows[0].key, Key::Process(1));
+        assert_eq!(app.rows[0].key, Key::Process((1, 0)));
         hold(&mut app, 30.0, 20.0, 90.0);
-        assert_eq!(app.rows[0].key, Key::Process(3));
+        assert_eq!(app.rows[0].key, Key::Process((3, 0)));
     }
 
     fn mouse(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {
@@ -1512,6 +1516,35 @@ pub(crate) mod tests {
             process(4, Some(1), 7.0),
         ]));
         app
+    }
+
+    #[test]
+    fn a_replacement_process_starts_with_its_own_folds() {
+        // Given a folded family that still runs while its row is filtered out.
+        let mut app = family();
+        press_char(&mut app, 'h');
+        press_char(&mut app, '/');
+        press_char(&mut app, '4');
+        let family = app.processes.clone();
+        app.apply(reading_of(family.clone()));
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(
+            app.rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["p1"]
+        );
+
+        // When a replacement with the same pid starts and has children of its own.
+        let mut replacement = family;
+        for p in &mut replacement {
+            p.start = 5;
+        }
+        app.apply(reading_of(replacement));
+
+        // Then its family opens by default.
+        assert_eq!(
+            app.rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["p1", "p2", "p3", "p4"]
+        );
     }
 
     #[test]
