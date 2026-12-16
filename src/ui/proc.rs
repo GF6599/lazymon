@@ -173,11 +173,15 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
             format!("{:>6.1}", load.cpu),
             Style::new().fg(colour),
         );
-        let line = app.samples(&row.members, SPARK).cpu;
+        if !wide {
+            continue;
+        }
+        let mut cells = [0.0; SPARK];
+        let line = app.cpu_tail(&row.members, &mut cells);
         // An idle process draws no line, so the hundreds of idle rows stay quiet.
-        if wide && line.iter().any(|cpu| *cpu >= IDLE) {
+        if line.iter().any(|cpu| *cpu >= IDLE) {
             let top = line.iter().fold(SPARK_FLOOR, |a, b| a.max(*b));
-            spark(buf, Rect::new(bar_x + 1, y, BAR - 1, 1), &line, top, colour);
+            spark(buf, Rect::new(bar_x + 1, y, BAR - 1, 1), line, top, colour);
         }
     }
 }
