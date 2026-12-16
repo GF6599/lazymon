@@ -17,16 +17,21 @@ Enter
 Sleep 8s
 Screenshot .tmp/demo-start.png
 
-Down 1
-Sleep 2s
-Screenshot .tmp/demo-detail.png
-Type "/sh"
+Type "/ghostty"
 Sleep 1.5s
 Screenshot .tmp/demo-filter.png
+Enter
+Down 1
+Up 5
+Sleep 500ms
 Escape
-Sleep 1s
+Sleep 2s
+Screenshot .tmp/demo-detail.png
 Type "s"
 Sleep 1.5s
+Type "t"
+Sleep 2s
+Screenshot .tmp/demo-apps.png
 Type "t"
 Sleep 1.5s
 Screenshot .tmp/demo-list.png
