@@ -420,6 +420,9 @@ mod tests {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     #[test]
     fn a_reading_gives_each_process_a_gpu_share_on_apple_silicon() {
+        if crate::gpu::tests::skips_a_virtual_mac() {
+            return;
+        }
         let reading = read_after_one_interval();
         for process in &reading.processes {
             let share = process.gpu.expect("a GPU share");

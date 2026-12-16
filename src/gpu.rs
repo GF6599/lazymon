@@ -116,7 +116,7 @@ fn number_after(text: &str, key: &str) -> Option<u64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
     use super::*;
@@ -204,15 +204,35 @@ mod tests {
         );
     }
 
+    /// Whether this Mac is a virtual machine, such as a CI runner, which has no Apple GPU to read.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) fn skips_a_virtual_mac() -> bool {
+        let output = Command::new("/usr/sbin/sysctl")
+            .args(["-n", "kern.hv_vmm_present"])
+            .output()
+            .expect("run sysctl");
+        let skips = output.stdout.trim_ascii() == b"1";
+        if skips {
+            eprintln!("skipped: a virtual Mac has no Apple GPU");
+        }
+        skips
+    }
+
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     #[test]
     fn times_finds_the_clients_of_this_mac() {
+        if skips_a_virtual_mac() {
+            return;
+        }
         assert!(!times().expect("GPU clients").is_empty());
     }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     #[test]
     fn read_finds_the_gpu_of_this_mac() {
+        if skips_a_virtual_mac() {
+            return;
+        }
         let gpu = read().expect("an Apple silicon GPU");
         assert!((0.0..=100.0).contains(&gpu.busy));
         assert!(model().is_some());
