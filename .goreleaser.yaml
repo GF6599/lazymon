@@ -51,9 +51,9 @@ archives:
       - LICENSE
       - README.md
 
+# The release workflow creates the release. This names the repository for the
+# links in the cask.
 release:
-  draft: true
-  replace_existing_draft: true
   github:
     owner: GF6599
     name: lazymon
