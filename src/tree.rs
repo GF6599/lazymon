@@ -6,7 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::sample::Process;
 
-/// A subtree whose CPU in total stays under this share of one core counts as idle.
+/// A subtree whose CPU in total stays under this share of one core, and whose GPU in total stays
+/// under this share of the GPU, counts as idle.
 pub const IDLE: f32 = 0.05;
 
 /// The order of the rows. The busiest or largest come first, a pid or a name in rising order.
@@ -14,6 +15,7 @@ pub const IDLE: f32 = 0.05;
 pub enum Sort {
     #[default]
     Cpu,
+    Gpu,
     Memory,
     Pid,
     Name,
@@ -22,7 +24,8 @@ pub enum Sort {
 impl Sort {
     pub fn next(self) -> Self {
         match self {
-            Self::Cpu => Self::Memory,
+            Self::Cpu => Self::Gpu,
+            Self::Gpu => Self::Memory,
             Self::Memory => Self::Pid,
             Self::Pid => Self::Name,
             Self::Name => Self::Cpu,
@@ -33,6 +36,7 @@ impl Sort {
     pub fn label(self) -> &'static str {
         match self {
             Self::Cpu => "cpu ↓",
+            Self::Gpu => "gpu ↓",
             Self::Memory => "mem ↓",
             Self::Pid => "pid ↑",
             Self::Name => "name ↑",
@@ -72,7 +76,7 @@ pub fn rows(processes: &[Process], view: &View) -> Vec<Row> {
                     || p.pid.to_string().contains(&filter)
             })
             .collect();
-        list.sort_by(|a, b| compare(a, b, a.cpu, b.cpu, view.sort));
+        list.sort_by(|a, b| compare(a, b, Load::of(a), Load::of(b), view.sort));
         return list
             .into_iter()
             .map(|process| Row {
@@ -100,7 +104,7 @@ pub fn rows(processes: &[Process], view: &View) -> Vec<Row> {
     for &root in &roots {
         subtree(root, processes, &children, &mut totals);
     }
-    let total = |i: usize| totals[i].unwrap_or(0.0);
+    let total = |i: usize| totals[i].unwrap_or_default();
     let by_view = |a: &usize, b: &usize| {
         compare(
             &processes[*a],
@@ -127,15 +131,39 @@ pub fn rows(processes: &[Process], view: &View) -> Vec<Row> {
     rows
 }
 
-/// Orders two processes by the sort of the view. `a_total` and `b_total` are the CPU of each
-/// whole subtree, which breaks a tie in CPU so an idle parent of busy children rises.
-fn compare(a: &Process, b: &Process, a_total: f32, b_total: f32, sort: Sort) -> Ordering {
+/// The CPU and the GPU share of a process and all its descendants.
+#[derive(Debug, Clone, Copy, Default)]
+struct Load {
+    cpu: f32,
+    gpu: f32,
+}
+
+impl Load {
+    fn of(process: &Process) -> Self {
+        Self {
+            cpu: process.cpu,
+            gpu: gpu(process),
+        }
+    }
+
+    fn idle(self) -> bool {
+        self.cpu < IDLE && self.gpu < IDLE
+    }
+}
+
+/// Orders two processes by the sort of the view. `a_total` and `b_total` are the load of each
+/// whole subtree, which breaks a tie in CPU or GPU so an idle parent of busy children rises.
+fn compare(a: &Process, b: &Process, a_total: Load, b_total: Load, sort: Sort) -> Ordering {
     match sort {
         Sort::Cpu => b
             .cpu
             .total_cmp(&a.cpu)
-            .then(b_total.total_cmp(&a_total))
+            .then(b_total.cpu.total_cmp(&a_total.cpu))
             .then(b.memory.cmp(&a.memory)),
+        Sort::Gpu => gpu(b)
+            .total_cmp(&gpu(a))
+            .then(b_total.gpu.total_cmp(&a_total.gpu))
+            .then(b.cpu.total_cmp(&a.cpu)),
         Sort::Memory => b.memory.cmp(&a.memory).then(b.cpu.total_cmp(&a.cpu)),
         Sort::Pid => a.pid.cmp(&b.pid),
         Sort::Name => a
@@ -146,21 +174,28 @@ fn compare(a: &Process, b: &Process, a_total: f32, b_total: f32, sort: Sort) -> 
     }
 }
 
-/// The CPU of a process and all its descendants, kept in `totals` so each is summed once.
+/// The GPU share of a process, with no reading as 0.
+fn gpu(process: &Process) -> f32 {
+    process.gpu.unwrap_or(0.0)
+}
+
+/// The load of a process and all its descendants, kept in `totals` so each is summed once.
 fn subtree(
     i: usize,
     processes: &[Process],
     children: &[Vec<usize>],
-    totals: &mut [Option<f32>],
-) -> f32 {
+    totals: &mut [Option<Load>],
+) -> Load {
     if let Some(total) = totals[i] {
         return total;
     }
-    let total = processes[i].cpu
-        + children[i]
-            .iter()
-            .map(|&child| subtree(child, processes, children, totals))
-            .sum::<f32>();
+    let total = children[i]
+        .iter()
+        .map(|&child| subtree(child, processes, children, totals))
+        .fold(Load::of(&processes[i]), |sum, load| Load {
+            cpu: sum.cpu + load.cpu,
+            gpu: sum.gpu + load.gpu,
+        });
     totals[i] = Some(total);
     total
 }
@@ -168,7 +203,7 @@ fn subtree(
 struct Tree<'a> {
     processes: &'a [Process],
     children: &'a [Vec<usize>],
-    totals: &'a [Option<f32>],
+    totals: &'a [Option<Load>],
     toggled: &'a HashSet<u32>,
 }
 
@@ -182,7 +217,7 @@ impl Tree<'_> {
             Some(false) => (format!("{indent}├─"), format!("{indent}│ ")),
         };
         let process = &self.processes[i];
-        let idle = self.totals[i].unwrap_or(0.0) < IDLE;
+        let idle = self.totals[i].unwrap_or_default().idle();
         let shut = !self.children[i].is_empty() && idle != self.toggled.contains(&process.pid);
         rows.push(Row {
             process: process.clone(),
@@ -301,6 +336,42 @@ mod tests {
     }
 
     #[test]
+    fn a_subtree_that_uses_only_the_gpu_stays_open() {
+        let mut child = process(2, Some(1), 0.0);
+        child.gpu = Some(30.0);
+        let rows = tree(&[process(1, None, 0.0), child]);
+        assert_eq!(pids(&rows), vec![1, 2]);
+        assert_eq!(rows[0].hidden, 0);
+    }
+
+    #[test]
+    fn the_gpu_sort_lifts_an_idle_parent_of_a_child_on_the_gpu() {
+        let mut child = process(3, Some(2), 0.0);
+        child.gpu = Some(30.0);
+        let view = View {
+            sort: Sort::Gpu,
+            ..View::default()
+        };
+        let rows = rows(
+            &[process(1, None, 5.0), process(2, None, 0.0), child],
+            &view,
+        );
+        assert_eq!(pids(&rows), vec![2, 3, 1]);
+    }
+
+    #[test]
+    fn the_sort_cycle_puts_gpu_after_cpu_and_comes_back() {
+        let mut sort = Sort::Cpu;
+        let mut labels = Vec::new();
+        for _ in 0..5 {
+            labels.push(sort.label());
+            sort = sort.next();
+        }
+        assert_eq!(labels, ["cpu ↓", "gpu ↓", "mem ↓", "pid ↑", "name ↑"]);
+        assert_eq!(sort, Sort::Cpu);
+    }
+
+    #[test]
     fn a_toggled_pid_opens_an_idle_fold_and_shuts_a_busy_one() {
         let processes = [
             process(1, None, 0.0),
@@ -332,12 +403,14 @@ mod tests {
         let mut a = process(3, None, 1.0);
         a.name = "beta".into();
         a.memory = 10;
+        a.gpu = Some(50.0);
         let mut b = process(1, None, 5.0);
         b.name = "Alpha".into();
         b.memory = 30;
         let mut c = process(2, None, 9.0);
         c.name = "gamma".into();
         c.memory = 20;
+        c.gpu = None;
         let all = [a, b, c];
         let sorted = |sort| {
             let view = View {
@@ -348,6 +421,7 @@ mod tests {
             pids(&rows(&all, &view))
         };
         assert_eq!(sorted(Sort::Cpu), vec![2, 1, 3]);
+        assert_eq!(sorted(Sort::Gpu), vec![3, 2, 1], "no reading counts as 0");
         assert_eq!(sorted(Sort::Memory), vec![1, 2, 3]);
         assert_eq!(sorted(Sort::Pid), vec![1, 2, 3]);
         assert_eq!(sorted(Sort::Name), vec![1, 3, 2]);

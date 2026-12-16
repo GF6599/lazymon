@@ -413,7 +413,7 @@ pub(crate) mod tests {
     fn s_moves_to_the_next_sort_and_t_switches_tree_and_list() {
         let mut app = App::new("host".into());
         press_char(&mut app, 's');
-        assert_eq!(app.view.sort, crate::tree::Sort::Memory);
+        assert_eq!(app.view.sort, crate::tree::Sort::Gpu);
         press_char(&mut app, 't');
         assert!(app.view.flat);
     }

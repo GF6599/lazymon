@@ -55,7 +55,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         keys: "s",
-        action: "Sort by the next column: cpu, mem, pid, name",
+        action: "Sort by the next column: cpu, gpu, mem, pid, name",
         hint: Some(("s", "sort")),
     },
     Key {
