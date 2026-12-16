@@ -4,12 +4,12 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
-use crate::app::{App, LINE};
+use crate::app::{App, LINE, Pane};
 use crate::theme;
 use crate::tree::{Load, Row};
 use crate::ui::proc::{SPARK_FLOOR, clip};
 use crate::ui::units::{bytes, span};
-use crate::ui::widgets::{braille, panel};
+use crate::ui::widgets::{braille, pane};
 use crate::ui::{cpu, gpu, mem};
 
 /// A pane at least this tall lists the facts in two columns, a lower one puts them on one line.
@@ -142,14 +142,14 @@ impl Graphs {
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
     let Some(row) = app.rows.get(app.selected) else {
-        panel(buf, area, "detail", "", false);
+        pane(buf, area, app, Pane::Detail, "");
         return;
     };
     let title = row
         .process
         .as_ref()
         .map_or_else(String::new, |p| p.pid.to_string());
-    let inner = panel(buf, area, "detail", &title, false);
+    let inner = pane(buf, area, app, Pane::Detail, &title);
     if inner.is_empty() || row.members.is_empty() {
         return;
     }

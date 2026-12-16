@@ -3,7 +3,7 @@
 
 use ratatui::layout::Rect;
 
-use crate::app::{Panel, Shown};
+use crate::app::{Pane, Shown};
 use crate::ui::cpu::NARROW;
 
 /// The least width of the list beside which the detail pane goes to the right.
@@ -29,14 +29,29 @@ pub struct Areas {
 }
 
 impl Areas {
-    fn set(&mut self, panel: Panel, area: Rect) {
-        *match panel {
-            Panel::Cpu => &mut self.cpu,
-            Panel::Mem => &mut self.mem,
-            Panel::Net => &mut self.net,
-            Panel::Disk => &mut self.disk,
-            Panel::Gpu => &mut self.gpu,
+    fn set(&mut self, pane: Pane, area: Rect) {
+        *match pane {
+            Pane::Cpu => &mut self.cpu,
+            Pane::Mem => &mut self.mem,
+            Pane::Net => &mut self.net,
+            Pane::Disk => &mut self.disk,
+            Pane::Gpu => &mut self.gpu,
+            Pane::Proc => &mut self.proc,
+            Pane::Detail => &mut self.detail,
         } = area;
+    }
+
+    /// The areas in the order of [`Pane::ALL`].
+    pub fn list(self) -> [Rect; Pane::ALL.len()] {
+        [
+            self.cpu,
+            self.mem,
+            self.net,
+            self.disk,
+            self.gpu,
+            self.proc,
+            self.detail,
+        ]
     }
 }
 
@@ -60,7 +75,7 @@ pub fn split(area: Rect, shown: Shown) -> Areas {
     };
     let mut areas = Areas::default();
     let wide = body.width >= NARROW;
-    if shown.has(Panel::Cpu) {
+    if shown.has(Pane::Cpu) {
         areas.cpu = if wide {
             take(28, 8, 16)
         } else {
@@ -68,11 +83,11 @@ pub fn split(area: Rect, shown: Shown) -> Areas {
         };
     }
     let order = if wide {
-        [Panel::Mem, Panel::Net, Panel::Disk, Panel::Gpu]
+        [Pane::Mem, Pane::Net, Pane::Disk, Pane::Gpu]
     } else {
-        [Panel::Mem, Panel::Gpu, Panel::Net, Panel::Disk]
+        [Pane::Mem, Pane::Gpu, Pane::Net, Pane::Disk]
     };
-    let small: Vec<Panel> = order.into_iter().filter(|p| shown.has(*p)).collect();
+    let small: Vec<Pane> = order.into_iter().filter(|p| shown.has(*p)).collect();
     let per_row = if wide { small.len().max(1) } else { 2 };
     for group in small.chunks(per_row) {
         let row = if wide {
@@ -95,6 +110,9 @@ pub fn split(area: Rect, shown: Shown) -> Areas {
     }
     let list = take(100, 0, u16::MAX);
     areas.proc = list;
+    if !shown.has(Pane::Detail) {
+        return areas;
+    }
     if list.width >= SIDE {
         let width = (list.width - NARROW).min(SIDE_MOST);
         areas.proc.width -= width;
@@ -114,11 +132,11 @@ mod tests {
         inner.is_empty() || outer.intersection(inner) == inner
     }
 
-    fn only(panels: &[Panel]) -> Shown {
+    fn only(panels: &[Pane]) -> Shown {
         let mut shown = Shown::default();
-        for panel in Panel::ALL {
+        for panel in Pane::ALL {
             if !panels.contains(&panel) {
-                shown.toggle(panel);
+                shown.hide(panel);
             }
         }
         shown
@@ -150,7 +168,7 @@ mod tests {
 
     #[test]
     fn the_shown_small_panels_share_the_row() {
-        let areas = split(Rect::new(0, 0, 200, 50), only(&[Panel::Mem, Panel::Disk]));
+        let areas = split(Rect::new(0, 0, 200, 50), only(&[Pane::Mem, Pane::Disk]));
         assert!(areas.cpu.is_empty() && areas.net.is_empty() && areas.gpu.is_empty());
         assert_eq!(areas.mem.y, 1);
         assert_eq!(areas.mem.width, 100);
@@ -201,8 +219,19 @@ mod tests {
     }
 
     #[test]
+    fn proc_takes_the_room_of_a_hidden_detail_pane() {
+        for (width, height) in [(164, 46), (80, 46)] {
+            let mut shown = Shown::default();
+            shown.hide(Pane::Detail);
+            let areas = split(Rect::new(0, 0, width, height), shown);
+            assert!(areas.detail.is_empty());
+            assert_eq!((areas.proc.width, areas.proc.bottom()), (width, height - 1));
+        }
+    }
+
+    #[test]
     fn a_narrow_screen_gives_a_lone_small_panel_the_whole_row() {
-        let areas = split(Rect::new(0, 0, 60, 60), only(&[Panel::Cpu, Panel::Net]));
+        let areas = split(Rect::new(0, 0, 60, 60), only(&[Pane::Cpu, Pane::Net]));
         assert_eq!(areas.net.x, 0);
         assert_eq!(areas.net.width, 60);
         assert_eq!(areas.net.y, areas.cpu.bottom());
@@ -210,8 +239,8 @@ mod tests {
 
     #[test]
     fn every_area_stays_on_the_screen_with_any_panels() {
-        for mask in 0..32_u8 {
-            let panels: Vec<Panel> = Panel::ALL
+        for mask in 0..128_u8 {
+            let panels: Vec<Pane> = Pane::ALL
                 .into_iter()
                 .enumerate()
                 .filter(|(i, _)| mask & (1 << i) != 0)

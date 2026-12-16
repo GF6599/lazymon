@@ -4,9 +4,9 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 
-use crate::app::App;
+use crate::app::{App, Pane};
 use crate::theme;
-use crate::ui::widgets::{braille, meter, panel};
+use crate::ui::widgets::{braille, meter, pane};
 
 /// The graph colours from the bottom row to the top row.
 pub const GRAPH: &[Color] = &[
@@ -35,7 +35,7 @@ pub fn level(percent: f32) -> Color {
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
     let last = app.history.iter().last();
     let note = last.map_or_else(String::new, |s| format!("{} · {:.1}%", app.cpu_name, s.cpu));
-    let inner = panel(buf, area, "cpu", &note, false);
+    let inner = pane(buf, area, app, Pane::Cpu, &note);
     let Some(last) = last else { return };
     let cores = u16::try_from(last.cores.len()).unwrap_or(u16::MAX);
     let per_column = cores.div_ceil(CORE_COLUMNS);

@@ -4,10 +4,10 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
-use crate::app::App;
+use crate::app::{App, Pane};
 use crate::theme;
 use crate::ui::units::bytes;
-use crate::ui::widgets::{braille, meter, panel, spark};
+use crate::ui::widgets::{braille, meter, pane, spark};
 
 /// The smallest top of the scale, so an idle disk does not fill the graph with noise.
 const FLOOR: f32 = 1024.0;
@@ -15,7 +15,7 @@ const FLOOR: f32 = 1024.0;
 const RATE: u16 = 14;
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
-    let inner = panel(buf, area, "disk", &app.disk_name, false);
+    let inner = pane(buf, area, app, Pane::Disk, &app.disk_name);
     let Some(last) = app.history.iter().last() else {
         return;
     };

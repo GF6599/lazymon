@@ -4,16 +4,16 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 
-use crate::app::App;
+use crate::app::{App, Pane};
 use crate::theme;
 use crate::ui::units::bytes;
-use crate::ui::widgets::{braille, meter, panel};
+use crate::ui::widgets::{braille, meter, pane};
 
 /// The graph colours from the bottom row to the top row.
 pub const GRAPH: &[Color] = &[theme::PINE, theme::LEAF, theme::GOLD];
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
-    let inner = panel(buf, area, "gpu", &app.gpu_name, false);
+    let inner = pane(buf, area, app, Pane::Gpu, &app.gpu_name);
     let Some(last) = app.history.iter().last() else {
         return;
     };
