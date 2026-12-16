@@ -33,6 +33,7 @@ Type "t"
 Type "s"
 Type "s"
 Type "s"
+Type "s"
 Sleep 1s
 Type "k"
 Sleep 1.5s
