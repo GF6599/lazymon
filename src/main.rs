@@ -19,7 +19,7 @@ mod theme;
 mod tree;
 mod ui;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyEventKind};
 
@@ -88,9 +88,11 @@ fn run() -> std::io::Result<()> {
                 app.apply(sampler.read());
                 next = app::next_tick(next, Instant::now());
             }
-            // A new selection reads its detail at once, so the pane never waits for a tick.
+            // A new selection reads its detail at once, so the pane never waits for a tick. Each
+            // read runs `ps`, so a burst of keys reads only the row it ends on.
             let wanted = app.selection();
-            if ticked || app.detail.as_ref().map(|(key, _)| *key) != wanted {
+            let moved = app.detail.as_ref().map(|(key, _)| *key) != wanted;
+            if ticked || (moved && !event::poll(Duration::ZERO)?) {
                 app.detail = wanted.and_then(|(pid, start)| {
                     sampler
                         .detail(pid, start)
