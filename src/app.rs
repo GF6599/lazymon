@@ -19,6 +19,41 @@ pub fn next_tick(due: Instant, now: Instant) -> Instant {
 /// How far Page Up and Page Down move the selection.
 const PAGE: isize = 10;
 
+/// A panel that the number keys show or hide. The process panel always shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+    Cpu,
+    Mem,
+    Net,
+    Disk,
+    Gpu,
+}
+
+impl Panel {
+    /// In the order of their keys, `1` to `5`.
+    pub const ALL: [Self; 5] = [Self::Cpu, Self::Mem, Self::Net, Self::Disk, Self::Gpu];
+}
+
+/// Which panels show. Every panel shows at start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown([bool; 5]);
+
+impl Default for Shown {
+    fn default() -> Self {
+        Self([true; 5])
+    }
+}
+
+impl Shown {
+    pub fn has(self, panel: Panel) -> bool {
+        self.0[panel as usize]
+    }
+
+    pub fn toggle(&mut self, panel: Panel) {
+        self.0[panel as usize] = !self.0[panel as usize];
+    }
+}
+
 /// What the keys do now.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Mode {
@@ -47,6 +82,7 @@ pub struct App {
     /// The processes of the last reading, so a change of view needs no new reading.
     processes: Vec<Process>,
     pub view: View,
+    pub shown: Shown,
     /// The processes as the view shows them.
     pub rows: Vec<Row>,
     /// The index of the selected row.
@@ -80,6 +116,7 @@ impl App {
             history: History::new(HISTORY),
             processes: Vec::new(),
             view: View::default(),
+            shown: Shown::default(),
             rows: Vec::new(),
             selected: 0,
             followed: None,
@@ -186,6 +223,10 @@ impl App {
             KeyCode::End => self.select(self.rows.len().saturating_sub(1)),
             KeyCode::Char('/') => self.mode = Mode::Filter,
             KeyCode::Char('?') => self.mode = Mode::Help,
+            KeyCode::Char(c @ '1'..='5') => {
+                let index = usize::from(c as u8 - b'1');
+                self.shown.toggle(Panel::ALL[index]);
+            }
             KeyCode::Esc => {
                 self.view.filter.clear();
                 self.rebuild();
@@ -341,6 +382,18 @@ pub(crate) mod tests {
         press_char(&mut app, 'q');
         assert_eq!(app.mode, Mode::Browse);
         assert!(!app.should_quit);
+    }
+
+    #[test]
+    fn a_number_key_hides_and_shows_its_panel() {
+        let mut app = App::new("host".into());
+        press_char(&mut app, '1');
+        press_char(&mut app, '5');
+        assert!(!app.shown.has(Panel::Cpu));
+        assert!(!app.shown.has(Panel::Gpu));
+        assert!(app.shown.has(Panel::Mem));
+        press_char(&mut app, '1');
+        assert!(app.shown.has(Panel::Cpu));
     }
 
     #[test]

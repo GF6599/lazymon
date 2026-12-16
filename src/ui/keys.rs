@@ -74,6 +74,11 @@ pub const KEYS: &[Key] = &[
         hint: Some(("k", "kill")),
     },
     Key {
+        keys: "1 to 5",
+        action: "Show or hide the cpu, mem, net, disk or gpu panel",
+        hint: Some(("1-5", "panels")),
+    },
+    Key {
         keys: "?",
         action: "Show this list",
         hint: Some(("?", "keys")),
