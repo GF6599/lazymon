@@ -17,10 +17,12 @@ const MEM: u16 = 7;
 const GPU: u16 = 7;
 const CPU: u16 = 7;
 const BAR: u16 = 10;
+/// The CPU samples that the sparkline of a row draws.
+const SPARK: usize = 10;
 /// The lowest top of the scale of a row sparkline, as a share of one core. Each line scales to
 /// its own peak, so a light load still shows its shape, and this floor keeps a flicker of a few
 /// percent from looking like a full core.
-const SPARK_FLOOR: f32 = 25.0;
+pub const SPARK_FLOOR: f32 = 25.0;
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
     let view = &app.view;
@@ -158,7 +160,8 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
             format!("{:>6.1}", process.cpu),
             Style::new().fg(colour),
         );
-        let line = app.cpu_line(process.pid, process.start);
+        let cpu = app.line(process.pid, process.start).cpu;
+        let line = &cpu[cpu.len().saturating_sub(SPARK)..];
         // An idle process draws no line, so the hundreds of idle rows stay quiet.
         if wide && line.iter().any(|cpu| *cpu >= IDLE) {
             let top = line.iter().fold(SPARK_FLOOR, |a, b| a.max(*b));

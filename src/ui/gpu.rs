@@ -2,12 +2,15 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 
 use crate::app::App;
 use crate::theme;
 use crate::ui::units::bytes;
 use crate::ui::widgets::{braille, meter, panel};
+
+/// The graph colours from the bottom row to the top row.
+pub const GRAPH: &[Color] = &[theme::PINE, theme::LEAF, theme::GOLD];
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
     let inner = panel(buf, area, "gpu", &app.gpu_name, false);
@@ -53,13 +56,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
             .map(|s| s.gpu.map_or(0.0, |g| g.busy))
             .collect();
         let graph = Rect::new(inner.x, graph_top, inner.width, inner.bottom() - graph_top);
-        braille(
-            buf,
-            graph,
-            &series,
-            100.0,
-            &[theme::PINE, theme::LEAF, theme::GOLD],
-        );
+        braille(buf, graph, &series, 100.0, GRAPH);
     }
 }
 
