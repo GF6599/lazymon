@@ -26,11 +26,7 @@ pub const SPARK_FLOOR: f32 = 25.0;
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
     let view = &app.view;
-    let shape = if view.flat || !view.filter.is_empty() {
-        "list"
-    } else {
-        "tree"
-    };
+    let shape = view.shown().label();
     let filter = if view.filter.is_empty() {
         String::new()
     } else {
@@ -85,6 +81,10 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
         let process = row.process.as_ref();
         let load = row.load;
         let on = i == app.selected;
+        if row.head {
+            let band = Rect::new(inner.x, y, inner.width, 1);
+            buf.set_style(band, Style::new().bg(theme::OVERLAY));
+        }
         let pid_colour = if on { theme::MARKED } else { theme::SUBTLE };
         buf.set_string(
             inner.x,
@@ -106,6 +106,8 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
         let name = clip(&row.name, room);
         let name_style = if on {
             Style::new().fg(theme::MARKED).add_modifier(Modifier::BOLD)
+        } else if row.head {
+            Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD)
         } else if process.is_some() && load.cpu.max(load.gpu.unwrap_or(0.0)) >= 10.0 {
             Style::new().fg(theme::TEXT)
         } else if process.is_none() {
@@ -197,6 +199,7 @@ mod tests {
 
     use super::*;
     use crate::app::tests::{process, reading_of};
+    use crate::tree::Shape;
     use crate::ui::tests::row;
 
     fn app_with(count: u32) -> App {
@@ -269,7 +272,7 @@ mod tests {
     #[test]
     fn the_title_gives_the_shape_the_sort_and_the_filter() {
         let mut app = app_with(3);
-        app.view.flat = true;
+        app.view.shape = Shape::List;
         app.view.sort = crate::tree::Sort::Memory;
         app.view.filter = "p".into();
         let top = row(&drawn(&mut app, 120, 10), 0);
@@ -286,6 +289,20 @@ mod tests {
         ]));
         let line = row(&drawn(&mut app, 120, 10), 2);
         assert!(line.contains("p1] 3 processes"), "{line}");
+    }
+
+    #[test]
+    fn an_app_header_has_a_band_and_the_title_names_the_shape() {
+        let mut app = App::new("host".into());
+        app.view.shape = Shape::Apps;
+        let mut helper = process(2, Some(1), 4.0);
+        helper.name = "helper".into();
+        app.apply(reading_of(vec![process(1, None, 3.0), helper]));
+        let buf = drawn(&mut app, 120, 10);
+        assert!(row(&buf, 0).contains("apps · cpu ↓"), "{}", row(&buf, 0));
+        assert_eq!(buf[(1, 2)].bg, theme::OVERLAY);
+        assert_eq!(buf[(118, 2)].bg, theme::OVERLAY);
+        assert_ne!(buf[(1, 3)].bg, theme::OVERLAY);
     }
 
     #[test]

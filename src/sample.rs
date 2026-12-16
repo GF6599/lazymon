@@ -48,6 +48,8 @@ pub struct Process {
     pub parent: Option<u32>,
     pub name: String,
     pub user: String,
+    /// The path of the program, empty where the system gives none.
+    pub path: String,
     pub cpu: f32,
     /// The share of the GPU, 0 to 100 and more when work on several queues overlaps. `None`
     /// where the system gives no GPU time per process.
@@ -288,7 +290,8 @@ impl Sampler {
             ProcessRefreshKind::nothing()
                 .with_cpu()
                 .with_memory()
-                .with_user(UpdateKind::OnlyIfNotSet),
+                .with_user(UpdateKind::OnlyIfNotSet)
+                .with_exe(UpdateKind::OnlyIfNotSet),
         );
         let processes = system
             .processes()
@@ -304,6 +307,9 @@ impl Sampler {
                             .get_user_by_id(id)
                             .map_or_else(|| (**id).to_string(), |user| printable(user.name()))
                     }),
+                    path: p
+                        .exe()
+                        .map_or_else(String::new, |exe| printable(&exe.to_string_lossy())),
                     cpu: p.cpu_usage(),
                     gpu: gpu_shares
                         .as_ref()
@@ -449,6 +455,12 @@ mod tests {
         let launchd = reading.processes.iter().find(|p| p.pid == 1).unwrap();
         assert_eq!(launchd.user, "root");
         assert!(launchd.memory > 0);
+        assert_eq!(launchd.path, "/sbin/launchd");
+        let me = reading
+            .processes
+            .iter()
+            .find(|p| p.pid == std::process::id());
+        assert!(me.unwrap().path.contains("/lazytop"));
         let roots = reading.processes.iter().filter(|p| p.parent.is_none());
         assert!(roots.count() < 10, "hidden processes have a parent too");
     }
