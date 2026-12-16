@@ -27,6 +27,8 @@ pub enum Mode {
     Browse,
     /// Keys type the filter.
     Filter,
+    /// The list of keys is open, and any key closes it.
+    Help,
     /// `y` ends the process, any other key keeps it.
     Confirm { pid: u32, start: u64, name: String },
 }
@@ -148,6 +150,7 @@ impl App {
                 }
                 self.mode = Mode::Browse;
             }
+            Mode::Help => self.mode = Mode::Browse,
             Mode::Browse => self.on_browse_key(key.code),
         }
     }
@@ -182,6 +185,7 @@ impl App {
             }
             KeyCode::End => self.select(self.rows.len().saturating_sub(1)),
             KeyCode::Char('/') => self.mode = Mode::Filter,
+            KeyCode::Char('?') => self.mode = Mode::Help,
             KeyCode::Esc => {
                 self.view.filter.clear();
                 self.rebuild();
@@ -327,6 +331,16 @@ pub(crate) mod tests {
         assert!(app.notice.as_deref().unwrap_or("").contains("ended"));
         press_char(&mut app, 'y');
         assert_eq!(app.kill, None);
+    }
+
+    #[test]
+    fn a_question_mark_opens_the_keys_and_the_next_key_only_closes_them() {
+        let mut app = App::new("host".into());
+        press_char(&mut app, '?');
+        assert_eq!(app.mode, Mode::Help);
+        press_char(&mut app, 'q');
+        assert_eq!(app.mode, Mode::Browse);
+        assert!(!app.should_quit);
     }
 
     #[test]
