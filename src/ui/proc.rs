@@ -6,18 +6,16 @@ use ratatui::style::{Modifier, Style};
 
 use crate::app::App;
 use crate::theme;
+use crate::tree::IDLE;
 use crate::ui::cpu::{NARROW, level};
 use crate::ui::units::bytes;
-use crate::ui::widgets::panel;
+use crate::ui::widgets::{panel, spark};
 
 const PID: u16 = 7;
 const USER: u16 = 9;
 const MEM: u16 = 7;
 const CPU: u16 = 7;
 const BAR: u16 = 10;
-
-/// The cell the cpu bar of a row fills, one per 10 %.
-const BAR_CELL: &str = "■";
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
     let view = &app.view;
@@ -148,13 +146,15 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
             format!("{:>6.1}", process.cpu),
             Style::new().fg(colour),
         );
-        if wide {
-            let cells = ((process.cpu / 10.0).round() as usize).min(usize::from(BAR) - 1);
-            buf.set_string(
-                bar_x + 1,
-                y,
-                BAR_CELL.repeat(cells),
-                Style::new().fg(colour),
+        let line = app.cpu_line(process.pid, process.start);
+        // An idle process draws no line, so the hundreds of idle rows stay quiet.
+        if wide && line.iter().any(|cpu| *cpu >= IDLE) {
+            spark(
+                buf,
+                Rect::new(bar_x + 1, y, BAR - 1, 1),
+                line,
+                100.0,
+                colour,
             );
         }
     }
@@ -280,6 +280,15 @@ mod tests {
         let line = row(&drawn(&mut app, 120, 10), 2);
         let figures: Vec<&str> = line.split_whitespace().collect();
         assert!(figures.ends_with(&["-", "-", "0.0", "│"]), "{line}");
+    }
+
+    #[test]
+    fn a_wide_row_ends_in_a_sparkline_of_its_cpu() {
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![process(1, None, 0.0)]));
+        app.apply(reading_of(vec![process(1, None, 100.0)]));
+        let line = row(&drawn(&mut app, 120, 10), 2);
+        assert!(line.contains("100.0") && line.contains("▁█│"), "{line}");
     }
 
     #[test]
