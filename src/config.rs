@@ -2,8 +2,9 @@
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use toml_edit::{DocumentMut, value};
+use toml_edit::{DocumentMut, Item, Value};
 
 use crate::theme::{self, Palette, ROSE_PINE, THEMES};
 
@@ -33,18 +34,30 @@ pub fn load(path: &Path) -> io::Result<&'static Palette> {
 /// Writes the name of `theme` to the file at `path`, and keeps the comments of the file.
 pub fn save(path: &Path, theme: &Palette) -> io::Result<()> {
     let mut file = read(path)?;
-    file[THEME] = value(theme.name);
+    let mut replacement = Value::from(theme.name);
+    if let Some(previous) = file.get(THEME).and_then(Item::as_value) {
+        replacement.decor_mut().clone_from(previous.decor());
+    }
+    file[THEME] = Item::Value(replacement);
     // A rename onto a link would replace the link, so the write goes to the file it names.
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    let part = path.with_extension("toml.tmp");
-    let written = std::fs::File::create(&part).and_then(|mut part| {
-        part.write_all(file.to_string().as_bytes())?;
-        part.sync_all()
-    });
-    let moved = written.and_then(|()| std::fs::rename(&part, &path));
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let (part, mut writer) = loop {
+        let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+        let part = path.with_extension(format!("{}.{}.tmp", std::process::id(), serial));
+        match std::fs::File::create_new(&part) {
+            Ok(writer) => break (part, writer),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    let moved = writer
+        .write_all(file.to_string().as_bytes())
+        .and_then(|()| writer.sync_all())
+        .and_then(|()| std::fs::rename(&part, &path));
     if moved.is_err() {
         let _ = std::fs::remove_file(&part);
     }
@@ -72,8 +85,6 @@ fn invalid(path: &Path, reason: impl std::fmt::Display) -> io::Error {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
     use crate::theme::{NORD, TOKYO_NIGHT};
@@ -128,11 +139,38 @@ mod tests {
     #[test]
     fn a_save_keeps_the_comments() {
         let folder = Folder::new();
-        let path = folder.write("# my colours\ntheme = \"rose-pine\"\n# the end\n");
+        let path =
+            folder.write("# my colours\ntheme = \"rose-pine\"  # for this screen\n# the end\n");
         save(&path, &NORD).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "# my colours\ntheme = \"nord\"\n# the end\n"
+            "# my colours\ntheme = \"nord\"  # for this screen\n# the end\n"
+        );
+    }
+
+    #[test]
+    fn concurrent_saves_leave_a_complete_theme() {
+        let folder = Folder::new();
+        let path = folder.write("# my colours\ntheme = \"nord\"\n");
+        let choices = [&NORD, &TOKYO_NIGHT];
+        let ready = std::sync::Barrier::new(choices.len());
+        std::thread::scope(|threads| {
+            for theme in choices {
+                let (ready, path) = (&ready, &path);
+                threads.spawn(move || {
+                    ready.wait();
+                    for _ in 0..8 {
+                        save(path, theme).unwrap();
+                        let chosen = load(path).unwrap();
+                        assert!(choices.contains(&chosen));
+                    }
+                });
+            }
+        });
+        let chosen = load(&path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!("# my colours\ntheme = \"{}\"\n", chosen.name)
         );
     }
 
