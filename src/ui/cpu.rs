@@ -118,6 +118,7 @@ mod tests {
                 mem_total: 2,
                 swap_used: 0,
                 swap_total: 0,
+                ..Sample::default()
             });
         }
         app

@@ -1,18 +1,24 @@
 //! Reads the machine once per tick and keeps the history that the graphs draw.
 
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use sysinfo::{
-    CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind,
-    Users,
+    CpuRefreshKind, DiskRefreshKind, Disks, MemoryRefreshKind, Networks, ProcessRefreshKind,
+    ProcessesToUpdate, System, UpdateKind, Users,
 };
+
+/// The volume that holds the user's files on macOS. The root volume beside it is the sealed
+/// system, which stays nearly empty, so the disk panel follows this one where it exists.
+const DATA_VOLUME: &str = "/System/Volumes/Data";
 
 /// How many samples the history keeps. A graph draws one sample per braille dot column, two per
 /// cell, so this covers a graph 512 cells wide, about 4 minutes at the 500 ms tick.
 pub const HISTORY: usize = 1024;
 
-/// The figures that the graphs draw over time.
-#[derive(Debug, Clone, PartialEq)]
+/// The figures that the graphs draw over time. A rate is in bytes per second.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Sample {
     /// The use of each core, 0 to 100.
     pub cores: Vec<f32>,
@@ -22,6 +28,14 @@ pub struct Sample {
     pub mem_total: u64,
     pub swap_used: u64,
     pub swap_total: u64,
+    /// Received over every link but the loopback.
+    pub net_rx: u64,
+    /// Sent over every link but the loopback.
+    pub net_tx: u64,
+    pub disk_read: u64,
+    pub disk_write: u64,
+    pub disk_used: u64,
+    pub disk_total: u64,
 }
 
 /// One process. `cpu` is the share of one core, so a process on four busy cores reads 400.
@@ -76,7 +90,23 @@ impl History {
 pub struct Sampler {
     system: System,
     users: Users,
+    networks: Networks,
+    disks: Disks,
+    /// The mount point of the disk that the disk panel follows.
+    disk: PathBuf,
+    disk_name: String,
     cpu_name: String,
+    last: Instant,
+}
+
+/// Bytes counted over `elapsed` as bytes per second.
+fn rate(bytes: u64, elapsed: Duration) -> u64 {
+    let seconds = elapsed.as_secs_f64();
+    if seconds <= 0.0 {
+        0
+    } else {
+        (bytes as f64 / seconds).round() as u64
+    }
 }
 
 impl Sampler {
@@ -89,10 +119,26 @@ impl Sampler {
             .first()
             .map(|cpu| cpu.brand().trim().to_owned())
             .unwrap_or_default();
+        let disks = Disks::new_with_refreshed_list_specifics(
+            DiskRefreshKind::nothing().with_storage().with_io_usage(),
+        )?;
+        let main = disks
+            .iter()
+            .find(|d| d.mount_point() == Path::new(DATA_VOLUME))
+            .or_else(|| disks.iter().find(|d| d.mount_point() == Path::new("/")));
+        let disk = main.map_or_else(|| PathBuf::from("/"), |d| d.mount_point().to_owned());
+        let disk_name = main
+            .map(|d| d.name().to_string_lossy().into_owned())
+            .unwrap_or_default();
         Ok(Self {
             system,
             users: Users::new_with_refreshed_list()?,
+            networks: Networks::new_with_refreshed_list()?,
+            disks,
+            disk,
+            disk_name,
             cpu_name,
+            last: Instant::now(),
         })
     }
 
@@ -100,7 +146,31 @@ impl Sampler {
         &self.cpu_name
     }
 
+    /// The name of the volume that the disk panel follows, such as `Macintosh HD - Data`.
+    pub fn disk_name(&self) -> &str {
+        &self.disk_name
+    }
+
     pub fn read(&mut self) -> Reading {
+        let now = Instant::now();
+        let elapsed = now - self.last;
+        self.last = now;
+        self.networks.refresh(true);
+        let (received, sent) = self
+            .networks
+            .iter()
+            .filter(|(name, _)| !name.to_string_lossy().starts_with("lo"))
+            .fold((0, 0), |(rx, tx), (_, data)| {
+                (rx + data.received(), tx + data.transmitted())
+            });
+        self.disks.refresh_specifics(
+            true,
+            DiskRefreshKind::nothing().with_storage().with_io_usage(),
+        );
+        let disk = self.disks.iter().find(|d| d.mount_point() == self.disk);
+        let usage = disk.map(|d| d.usage()).unwrap_or_default();
+        let (disk_total, disk_free) =
+            disk.map_or((0, 0), |d| (d.total_space(), d.available_space()));
         let system = &mut self.system;
         system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
         system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram().with_swap());
@@ -141,6 +211,12 @@ impl Sampler {
                 mem_total: system.total_memory(),
                 swap_used: system.used_swap(),
                 swap_total: system.total_swap(),
+                net_rx: rate(received, elapsed),
+                net_tx: rate(sent, elapsed),
+                disk_read: rate(usage.read_bytes, elapsed),
+                disk_write: rate(usage.written_bytes, elapsed),
+                disk_used: disk_total.saturating_sub(disk_free),
+                disk_total,
             },
             processes,
             uptime: System::uptime().ok(),
@@ -196,6 +272,25 @@ mod tests {
     }
 
     #[test]
+    fn a_rate_is_bytes_per_second() {
+        assert_eq!(rate(1000, Duration::from_millis(500)), 2000);
+        assert_eq!(rate(1000, Duration::ZERO), 0);
+    }
+
+    #[test]
+    fn a_reading_has_the_space_of_the_main_disk() {
+        let sample = read_after_one_interval().sample;
+        assert!(sample.disk_total > 0);
+        assert!(sample.disk_used > 0);
+        assert!(sample.disk_used <= sample.disk_total);
+    }
+
+    #[test]
+    fn the_sampler_names_the_main_disk() {
+        assert!(!Sampler::new().unwrap().disk_name().is_empty());
+    }
+
+    #[test]
     fn the_sampler_names_the_cpu() {
         assert!(!Sampler::new().unwrap().cpu_name().is_empty());
     }
@@ -215,6 +310,7 @@ mod tests {
             mem_total: 2,
             swap_used: 0,
             swap_total: 0,
+            ..Sample::default()
         }
     }
 

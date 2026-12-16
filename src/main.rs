@@ -48,6 +48,7 @@ fn run() -> std::io::Result<()> {
         let host = sysinfo::System::host_name().unwrap_or_else(|_| "localhost".into());
         let mut app = app::App::new(host);
         app.cpu_name = sampler.cpu_name().to_owned();
+        app.disk_name = sampler.disk_name().to_owned();
         let mut next = Instant::now() + app::TICK;
         loop {
             terminal.draw(|frame| ui::draw(frame, &mut app))?;

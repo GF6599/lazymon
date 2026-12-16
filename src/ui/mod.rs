@@ -2,13 +2,15 @@
 
 mod chrome;
 mod cpu;
+mod disk;
+mod layout;
 mod mem;
+mod net;
 mod proc;
 mod units;
 mod widgets;
 
 use ratatui::Frame;
-use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::Block;
 
@@ -19,46 +21,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     frame.render_widget(Block::new().style(Style::new().bg(theme::BASE)), area);
     chrome::top(frame, area, app);
-    let body = Rect::new(
-        area.x,
-        area.y + 1,
-        area.width,
-        area.height.saturating_sub(2),
-    );
-    let cpu_height = (body.height * 3 / 10).max(8).min(body.height);
-    cpu::draw(
-        frame.buffer_mut(),
-        Rect {
-            height: cpu_height,
-            ..body
-        },
-        app,
-    );
-    let middle_y = body.y + cpu_height;
-    let middle_height = (body.height * 3 / 10)
-        .max(7)
-        .min(body.bottom().saturating_sub(middle_y));
-    let quarter = if body.width < cpu::NARROW {
-        body.width / 2
-    } else {
-        body.width / 4
-    };
-    mem::draw(
-        frame.buffer_mut(),
-        Rect::new(body.x, middle_y, quarter, middle_height),
-        app,
-    );
-    let proc_y = middle_y + middle_height;
-    proc::draw(
-        frame.buffer_mut(),
-        Rect::new(
-            body.x,
-            proc_y,
-            body.width,
-            body.bottom().saturating_sub(proc_y),
-        ),
-        app,
-    );
+    let areas = layout::split(area);
+    let buf = frame.buffer_mut();
+    cpu::draw(buf, areas.cpu, app);
+    mem::draw(buf, areas.mem, app);
+    net::draw(buf, areas.net, app);
+    disk::draw(buf, areas.disk, app);
+    proc::draw(buf, areas.proc, app);
     chrome::keys(frame, area, app);
 }
 
@@ -101,6 +70,7 @@ pub(crate) mod tests {
                 mem_total: 16 << 30,
                 swap_used: 0,
                 swap_total: 1 << 30,
+                ..crate::sample::Sample::default()
             },
             processes: Vec::new(),
             uptime,
@@ -159,6 +129,14 @@ pub(crate) mod tests {
         app.notice = Some("sent TERM to 1".into());
         let bottom = row(&render(&mut app, 160, 24), 23);
         assert!(bottom.contains("sent TERM to 1"), "{bottom}");
+    }
+
+    #[test]
+    fn every_size_draws_inside_the_screen() {
+        for (width, height) in [(1, 1), (20, 5), (60, 24), (99, 30), (100, 30), (240, 70)] {
+            let mut app = with_processes();
+            render(&mut app, width, height);
+        }
     }
 
     #[test]

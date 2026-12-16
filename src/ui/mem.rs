@@ -77,6 +77,7 @@ mod tests {
             mem_total: 48 * GIB,
             swap_used: 6 * GIB,
             swap_total: 8 * GIB,
+            ..Sample::default()
         });
         app
     }

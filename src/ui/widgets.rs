@@ -16,6 +16,7 @@ const DOTS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x
 /// Draws a filled panel with its lower-case title cut into the top rule, and returns the area
 /// inside the frame. A focused panel lights its top-left and bottom-right corners in gold.
 pub fn panel(buf: &mut Buffer, area: Rect, title: &str, note: &str, focused: bool) -> Rect {
+    let area = area.intersection(buf.area);
     if area.width < 4 || area.height < 2 {
         return Rect::default();
     }
@@ -120,6 +121,21 @@ pub fn meter(buf: &mut Buffer, area: Rect, percent: f32, colour: Color) {
     }
 }
 
+/// Draws `series` as one row of block heights, one sample per cell, newest at the right edge.
+pub fn spark(buf: &mut Buffer, area: Rect, series: &[f32], max: f32, colour: Color) {
+    const TICKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let width = usize::from(area.width);
+    if width == 0 || area.height == 0 || max <= 0.0 {
+        return;
+    }
+    let shown = &series[series.len().saturating_sub(width)..];
+    let start = area.x + u16::try_from(width - shown.len()).unwrap_or(0);
+    for (x, value) in (start..).zip(shown) {
+        let tick = ((value / max).clamp(0.0, 1.0) * 7.0).round() as usize;
+        buf[(x, area.y)].set_char(TICKS[tick]).set_fg(colour);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -172,6 +188,14 @@ mod tests {
         );
         assert_eq!(buf[(0, 1)].fg, theme::PINE);
         assert_eq!(buf[(0, 0)].fg, theme::LOVE);
+    }
+
+    #[test]
+    fn a_spark_draws_one_height_per_sample_with_the_newest_at_the_right() {
+        let area = Rect::new(0, 0, 4, 1);
+        let mut buf = Buffer::empty(area);
+        spark(&mut buf, area, &[0.0, 50.0, 100.0], 100.0, theme::FOAM);
+        assert_eq!(cells(&buf, 0), " ▁▅█");
     }
 
     #[test]

@@ -29,6 +29,8 @@ pub struct App {
     pub host: String,
     /// The brand of the CPU, such as `Apple M4 Pro`.
     pub cpu_name: String,
+    /// The name of the volume that the disk panel follows.
+    pub disk_name: String,
     pub should_quit: bool,
     pub history: History,
     /// The processes of the last reading, so a change of view needs no new reading.
@@ -56,6 +58,7 @@ impl App {
         Self {
             host,
             cpu_name: String::new(),
+            disk_name: String::new(),
             should_quit: false,
             history: History::new(HISTORY),
             processes: Vec::new(),
@@ -197,6 +200,7 @@ pub(crate) mod tests {
                 mem_total: 2,
                 swap_used: 0,
                 swap_total: 0,
+                ..Sample::default()
             },
             processes,
             uptime: None,

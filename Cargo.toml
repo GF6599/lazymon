@@ -8,7 +8,7 @@ description = "A terminal system monitor for CPU, memory, processes, network, di
 [dependencies]
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 crossterm = "0.29"
-sysinfo = { version = "0.40", default-features = false, features = ["system", "user"] }
+sysinfo = { version = "0.40", default-features = false, features = ["disk", "network", "system", "user"] }
 
 [profile.release]
 lto = true
