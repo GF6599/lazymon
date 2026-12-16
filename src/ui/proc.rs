@@ -16,6 +16,10 @@ const USER: u16 = 9;
 const MEM: u16 = 7;
 const CPU: u16 = 7;
 const BAR: u16 = 10;
+/// The lowest top of the scale of a row sparkline, as a share of one core. Each line scales to
+/// its own peak, so a light load still shows its shape, and this floor keeps a flicker of a few
+/// percent from looking like a full core.
+const SPARK_FLOOR: f32 = 25.0;
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
     let view = &app.view;
@@ -149,13 +153,8 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
         let line = app.cpu_line(process.pid, process.start);
         // An idle process draws no line, so the hundreds of idle rows stay quiet.
         if wide && line.iter().any(|cpu| *cpu >= IDLE) {
-            spark(
-                buf,
-                Rect::new(bar_x + 1, y, BAR - 1, 1),
-                line,
-                100.0,
-                colour,
-            );
+            let top = line.iter().fold(SPARK_FLOOR, |a, b| a.max(*b));
+            spark(buf, Rect::new(bar_x + 1, y, BAR - 1, 1), line, top, colour);
         }
     }
 }
@@ -289,6 +288,16 @@ mod tests {
         app.apply(reading_of(vec![process(1, None, 100.0)]));
         let line = row(&drawn(&mut app, 120, 10), 2);
         assert!(line.contains("100.0") && line.contains("▁█│"), "{line}");
+    }
+
+    #[test]
+    fn a_light_load_still_shows_its_shape() {
+        let mut app = App::new("host".into());
+        for cpu in [5.0, 10.0] {
+            app.apply(reading_of(vec![process(1, None, cpu)]));
+        }
+        let line = row(&drawn(&mut app, 120, 10), 2);
+        assert!(line.contains("▂▄│"), "{line}");
     }
 
     #[test]
