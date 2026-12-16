@@ -23,6 +23,10 @@ mod theme;
 mod tree;
 mod ui;
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyEventKind};
@@ -45,6 +49,8 @@ fn run() -> std::io::Result<()> {
     };
     let mut sampler = sample::Sampler::new()
         .map_err(|e| std::io::Error::other(format!("cannot read the system: {e}")))?;
+    let terminate = Arc::new(AtomicBool::new(false));
+    signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&terminate))?;
     // try_init can fail after it has turned raw mode on, so its error path restores too.
     let mut terminal = match ratatui::try_init() {
         Ok(terminal) => terminal,
@@ -72,7 +78,7 @@ fn run() -> std::io::Result<()> {
         app.disk_name = sampler.disk_name().to_owned();
         app.gpu_name = gpu::model().unwrap_or_default();
         let mut next = Instant::now() + app::TICK;
-        loop {
+        while !terminate.load(Ordering::Relaxed) {
             terminal.draw(|frame| ui::draw(frame, &mut app))?;
             if event::poll(next.saturating_duration_since(Instant::now()))? {
                 match event::read()? {
@@ -117,6 +123,7 @@ fn run() -> std::io::Result<()> {
                 });
             }
         }
+        Ok(())
     })();
     release_mouse();
     ratatui::restore();

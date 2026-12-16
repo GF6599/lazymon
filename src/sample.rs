@@ -206,6 +206,9 @@ impl Sampler {
     /// Whether the process `pid` that started at `start` still runs. It reads that one process
     /// again, so a pid that a new process took since the last reading answers false.
     pub fn is_running(&mut self, pid: u32, start: u64) -> bool {
+        if start == 0 {
+            return false;
+        }
         let pid = sysinfo::Pid::from_u32(pid);
         self.system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[pid]),
