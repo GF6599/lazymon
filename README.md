@@ -20,7 +20,7 @@ lazytop is built and tested on macOS. The GPU panel reads Apple silicon only, an
 lazytop
 ```
 
-The screen redraws every 500 ms. Each pane has a number in its title, and one pane has the keys: its number sits in a gold bracket. The bottom row names that pane and the keys that act in it, and `?` lists every key.
+The screen redraws every 500 ms. Each pane has a number in its title, and one pane has the keys: its number sits in a gold bracket. The bottom row names that pane and the keys that act in it, and `?` lists every key. Use `PageDown` and `PageUp` to read help on a short screen. Press `Esc` to close it.
 
 In every pane:
 
