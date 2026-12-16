@@ -91,6 +91,7 @@ The box and braille characters look best in a terminal that draws them itself, s
 just check    # lint, tests, cargo-deny and the format check
 just run      # run from the source tree
 just demo     # record doc/demo.gif from demo.tape, with vhs and ttyd
+just ship     # build a release binary and install it to ~/self-made-bin
 ```
 
 `just tools` installs the cargo-deny version that the gate uses. The tests read the real machine where they can, such as the cores, the memory and this test process in the process list. The GPU parsers read recorded `ioreg` samples, because GPU load cannot be held still for a test.
