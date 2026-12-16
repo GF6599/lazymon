@@ -20,6 +20,9 @@ const LIGHT: u64 = 100 << 20;
 /// How many children a group shows before the rest share one line.
 const CHILDREN: usize = 5;
 
+/// The characters that each level adds before a name, such as `├─`.
+const BRANCH: usize = 2;
+
 /// The order of the rows. The busiest or largest come first, a pid or a name in rising order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Sort {
@@ -174,6 +177,13 @@ pub struct Row {
     /// The pid and the start time of each process that `load` counts. Empty on the line that
     /// shuts a group again.
     pub members: Vec<(u32, u64)>,
+}
+
+impl Row {
+    /// How many levels of the tree are above the row.
+    pub fn depth(&self) -> usize {
+        self.branch.chars().count() / BRANCH
+    }
 }
 
 /// The rows of `processes`. `steady` holds the load of each over the last seconds. The tree

@@ -29,18 +29,23 @@ pub const KEYS: &[Key] = &[
         hint: Some(("q", "quit")),
     },
     Key {
-        keys: "Up, Down",
-        action: "Move the selection a row",
-        hint: Some(("↑↓", "move")),
+        keys: "j, k",
+        action: "Move the selection a row. The arrow keys work too",
+        hint: Some(("j k", "move")),
     },
     Key {
-        keys: "PageUp, PageDown",
-        action: "Move the selection 10 rows",
+        keys: "h, l",
+        action: "Shut or open the selected group. h on a shut one goes to its parent",
+        hint: Some(("h l", "fold")),
+    },
+    Key {
+        keys: "gg, G",
+        action: "Go to the first or the last row",
         hint: None,
     },
     Key {
-        keys: "Home, End",
-        action: "Go to the first or the last process",
+        keys: "Ctrl-d, Ctrl-u",
+        action: "Move half a page down or up. Ctrl-f and Ctrl-b move a page",
         hint: None,
     },
     Key {
@@ -65,13 +70,13 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         keys: "Enter",
-        action: "Open or close the selected group or the line of the rest",
-        hint: Some(("⏎", "fold")),
+        action: "Open or shut the selected group or the line of the rest",
+        hint: None,
     },
     Key {
-        keys: "k",
+        keys: "d",
         action: "End the selected process, after you answer y",
-        hint: Some(("k", "kill")),
+        hint: Some(("d", "kill")),
     },
     Key {
         keys: "1 to 5",

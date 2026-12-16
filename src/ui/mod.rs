@@ -137,7 +137,7 @@ pub(crate) mod tests {
     #[test]
     fn the_bottom_row_asks_before_a_kill() {
         let mut app = with_processes();
-        key(&mut app, crossterm::event::KeyCode::Char('k'));
+        key(&mut app, crossterm::event::KeyCode::Char('d'));
         let bottom = row(&render(&mut app, 120, 24), 23);
         assert!(bottom.contains("kill 1 p1?"), "{bottom}");
         assert!(bottom.contains("y yes"), "{bottom}");
