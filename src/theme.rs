@@ -15,6 +15,8 @@ pub const ROSE: Color = Color::Rgb(0xeb, 0xbc, 0xba);
 pub const PINE: Color = Color::Rgb(0x31, 0x74, 0x8f);
 pub const FOAM: Color = Color::Rgb(0x9c, 0xcf, 0xd8);
 pub const IRIS: Color = Color::Rgb(0xc4, 0xa7, 0xe7);
+/// Upstream rose-pine/neovim c4b55e8, 2024-07-21. The palette's only green.
+pub const LEAF: Color = Color::Rgb(0x95, 0xb1, 0xac);
 pub const HL_MED: Color = Color::Rgb(0x40, 0x3d, 0x52);
 pub const HL_HIGH: Color = Color::Rgb(0x52, 0x4f, 0x67);
 

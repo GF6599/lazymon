@@ -3,6 +3,7 @@
 //! ```text
 //! main ─► run() ─► loop { draw → wait for a key or the next sample → apply }
 //!              ├── app    State: the samples, the selection, the focus
+//!              ├── gpu    Reads the Apple silicon GPU from the I/O registry
 //!              ├── sample Reads the machine and keeps the history
 //!              ├── signal Ends a process the reader chose
 //!              ├── ui     State → ratatui frame
@@ -11,6 +12,7 @@
 //! ```
 
 mod app;
+mod gpu;
 mod sample;
 mod signal;
 mod theme;
@@ -49,6 +51,7 @@ fn run() -> std::io::Result<()> {
         let mut app = app::App::new(host);
         app.cpu_name = sampler.cpu_name().to_owned();
         app.disk_name = sampler.disk_name().to_owned();
+        app.gpu_name = gpu::model().unwrap_or_default();
         let mut next = Instant::now() + app::TICK;
         loop {
             terminal.draw(|frame| ui::draw(frame, &mut app))?;

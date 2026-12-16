@@ -3,6 +3,7 @@
 mod chrome;
 mod cpu;
 mod disk;
+mod gpu;
 mod layout;
 mod mem;
 mod net;
@@ -27,6 +28,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     mem::draw(buf, areas.mem, app);
     net::draw(buf, areas.net, app);
     disk::draw(buf, areas.disk, app);
+    gpu::draw(buf, areas.gpu, app);
     proc::draw(buf, areas.proc, app);
     chrome::keys(frame, area, app);
 }

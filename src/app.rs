@@ -31,6 +31,8 @@ pub struct App {
     pub cpu_name: String,
     /// The name of the volume that the disk panel follows.
     pub disk_name: String,
+    /// The model of the GPU, such as `Apple M4 Pro`.
+    pub gpu_name: String,
     pub should_quit: bool,
     pub history: History,
     /// The processes of the last reading, so a change of view needs no new reading.
@@ -64,6 +66,7 @@ impl App {
             host,
             cpu_name: String::new(),
             disk_name: String::new(),
+            gpu_name: String::new(),
             should_quit: false,
             history: History::new(HISTORY),
             processes: Vec::new(),

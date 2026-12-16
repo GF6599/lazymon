@@ -36,6 +36,8 @@ pub struct Sample {
     pub disk_write: u64,
     pub disk_used: u64,
     pub disk_total: u64,
+    /// `None` where the system gives no GPU figures.
+    pub gpu: Option<crate::gpu::Gpu>,
 }
 
 /// One process. `cpu` is the share of one core, so a process on four busy cores reads 400.
@@ -235,6 +237,7 @@ impl Sampler {
                 disk_write: rate(usage.written_bytes, elapsed),
                 disk_used: disk_total.saturating_sub(disk_free),
                 disk_total,
+                gpu: crate::gpu::read(),
             },
             processes,
             uptime: System::uptime().ok(),
