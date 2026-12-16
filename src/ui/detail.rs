@@ -5,7 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
 use crate::app::{App, LINE, Pane};
-use crate::theme;
+use crate::theme::Palette;
 use crate::tree::{Load, Row};
 use crate::ui::proc::{SPARK_FLOOR, clip};
 use crate::ui::units::{bytes, span};
@@ -22,17 +22,17 @@ const LABEL: u16 = 10;
 const SMALL_GRAPH: u16 = 3;
 
 /// One graph of the pane: a label with the current figure over the samples.
-struct Graph<'a> {
+struct Graph {
     label: String,
     colour: Color,
     samples: Vec<f32>,
     /// The lowest top of the scale. Each graph scales to its own peak above it.
     floor: f32,
-    colours: &'a [Color],
+    colours: Vec<Color>,
 }
 
-impl Graph<'_> {
-    fn draw(&self, buf: &mut Buffer, area: Rect, note: &str) {
+impl Graph {
+    fn draw(&self, buf: &mut Buffer, theme: &Palette, area: Rect, note: &str) {
         if area.height == 0 {
             return;
         }
@@ -50,26 +50,28 @@ impl Graph<'_> {
                 area.right() - wanted,
                 area.y,
                 note,
-                Style::new().fg(theme::MUTED),
+                Style::new().fg(theme.muted),
             );
         }
         let top = self.samples.iter().fold(self.floor, |a, b| a.max(*b));
         let graph = Rect::new(area.x, area.y + 1, area.width, area.height - 1);
-        braille(buf, graph, &self.samples, top, self.colours);
+        braille(buf, graph, &self.samples, top, &self.colours);
     }
 }
 
 /// The three graphs of the pane.
 struct Graphs {
-    cpu: Graph<'static>,
-    mem: Graph<'static>,
-    gpu: Graph<'static>,
+    theme: &'static Palette,
+    cpu: Graph,
+    mem: Graph,
+    gpu: Graph,
 }
 
 impl Graphs {
     /// The graphs of `members` added up. `load` is their load of now, and `of` goes before each
     /// label.
     fn new(app: &App, of: &str, load: Load, members: &[(u32, u64)]) -> Self {
+        let theme = app.theme;
         let line = app.samples(members, LINE);
         let memory = if load.memory == 0 {
             "-".to_owned()
@@ -80,26 +82,27 @@ impl Graphs {
             .gpu
             .map_or_else(|| "-".to_owned(), |g| format!("{g:.1}%"));
         Self {
+            theme,
             cpu: Graph {
                 label: format!("{of}cpu {:.1}%", load.cpu),
-                colour: cpu::level(load.cpu),
+                colour: cpu::level(theme, load.cpu),
                 samples: line.cpu,
                 floor: SPARK_FLOOR,
-                colours: cpu::GRAPH,
+                colours: cpu::graph_colours(theme),
             },
             mem: Graph {
                 label: format!("{of}mem {memory}"),
-                colour: theme::FOAM,
+                colour: theme.foam,
                 samples: line.memory,
                 floor: 1.0,
-                colours: mem::GRAPH,
+                colours: mem::graph_colours(theme),
             },
             gpu: Graph {
                 label: format!("{of}gpu {gpu}"),
-                colour: theme::LEAF,
+                colour: theme.leaf,
                 samples: line.gpu,
                 floor: SPARK_FLOOR,
-                colours: gpu::GRAPH,
+                colours: gpu::graph_colours(theme),
             },
         }
     }
@@ -115,8 +118,8 @@ impl Graphs {
         let mut right = area;
         right.x += half;
         right.width -= half;
-        self.cpu.draw(buf, left, "");
-        self.mem.draw(buf, right, "");
+        self.cpu.draw(buf, self.theme, left, "");
+        self.mem.draw(buf, self.theme, right, "");
     }
 
     /// All three under each other, or the CPU alone where the rows run out.
@@ -126,21 +129,22 @@ impl Graphs {
             return;
         }
         if area.height < 2 * SMALL_GRAPH + 2 {
-            self.cpu.draw(buf, area, &note);
+            self.cpu.draw(buf, self.theme, area, &note);
             return;
         }
         let mut place = area;
         place.height = area.height - 2 * SMALL_GRAPH;
-        self.cpu.draw(buf, place, &note);
+        self.cpu.draw(buf, self.theme, place, &note);
         place.y = place.bottom();
         place.height = SMALL_GRAPH;
-        self.mem.draw(buf, place, "");
+        self.mem.draw(buf, self.theme, place, "");
         place.y = place.bottom();
-        self.gpu.draw(buf, place, "");
+        self.gpu.draw(buf, self.theme, place, "");
     }
 }
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
+    let theme = app.theme;
     let Some(row) = app.rows.get(app.selected) else {
         pane(buf, area, app, Pane::Detail, "");
         return;
@@ -201,17 +205,17 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
             y += 1;
         }
     };
-    let name = Style::new().fg(theme::MARKED).add_modifier(Modifier::BOLD);
+    let name = Style::new().fg(theme.marked()).add_modifier(Modifier::BOLD);
     line(buf, &process.name, name);
     if let Some(group) = group {
-        line(buf, &group, Style::new().fg(theme::FOAM));
+        line(buf, &group, Style::new().fg(theme.foam));
     }
-    let muted = Style::new().fg(theme::MUTED);
+    let muted = Style::new().fg(theme.muted);
     if inner.height < TALL {
         line(buf, &clip(command, width), muted);
         let facts =
             format!("parent {parent} · {user} · up {started} · {threads} threads · {cpu_time} cpu");
-        line(buf, &facts, Style::new().fg(theme::SUBTLE));
+        line(buf, &facts, Style::new().fg(theme.subtle));
         let rest = Rect::new(inner.x, y, inner.width, inner.bottom().saturating_sub(y));
         graphs.side_by_side(buf, rest);
         return;
@@ -243,14 +247,14 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
             at,
             label,
             usize::from(LABEL),
-            Style::new().fg(theme::SUBTLE),
+            Style::new().fg(theme.subtle),
         );
         buf.set_stringn(
             x + LABEL,
             at,
             clip(&value, room),
             room,
-            Style::new().fg(theme::TEXT),
+            Style::new().fg(theme.text),
         );
     }
     // The graphs start one row under the facts.
@@ -266,13 +270,14 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
 
 /// The pane of a line that stands for several groups: its name, its sum and its graphs.
 fn several(buf: &mut Buffer, inner: Rect, app: &App, row: &Row) {
+    let theme = app.theme;
     let width = usize::from(inner.width);
-    let name = Style::new().fg(theme::MARKED).add_modifier(Modifier::BOLD);
+    let name = Style::new().fg(theme.marked()).add_modifier(Modifier::BOLD);
     buf.set_stringn(inner.x, inner.y, &row.name, width, name);
     if inner.height < 2 {
         return;
     }
-    let figures = Style::new().fg(theme::FOAM);
+    let figures = Style::new().fg(theme.foam);
     buf.set_stringn(inner.x, inner.y + 1, summary(row), width, figures);
     let graphs = Graphs::new(app, "", row.load, &row.members);
     let gap = if inner.height < TALL { 2 } else { 3 };

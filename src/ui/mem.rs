@@ -5,17 +5,20 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 
 use crate::app::{App, Pane};
-use crate::theme;
+use crate::theme::Palette;
 use crate::ui::units::bytes;
 use crate::ui::widgets::{braille, meter, pane};
 
 /// The graph colours from the bottom row to the top row.
-pub const GRAPH: &[Color] = &[theme::PINE, theme::FOAM];
+pub fn graph_colours(theme: &Palette) -> Vec<Color> {
+    vec![theme.pine, theme.foam]
+}
 const LABEL: u16 = 6;
 const VALUE: u16 = 7;
 
 /// Draws the pane and returns where its graph is.
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
+    let theme = app.theme;
     let last = app.sample(Pane::Mem);
     let note = last.map_or_else(String::new, |s| bytes(s.mem_total));
     let inner = pane(buf, area, app, Pane::Mem, &note);
@@ -31,15 +34,16 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
     };
     let available = last.mem_total.saturating_sub(last.mem_used);
     let rows = [
-        ("used", last.mem_used, last.mem_total, theme::FOAM),
-        ("avail", available, last.mem_total, theme::PINE),
-        ("swap", last.swap_used, last.swap_total, theme::ROSE),
+        ("used", last.mem_used, last.mem_total, theme.foam),
+        ("avail", available, last.mem_total, theme.pine),
+        ("swap", last.swap_used, last.swap_total, theme.rose),
     ];
     let meter_width = inner.width.saturating_sub(LABEL + VALUE);
     for (y, (label, part, whole, colour)) in (inner.y..inner.bottom()).zip(rows) {
-        buf.set_string(inner.x, y, label, Style::new().fg(theme::SUBTLE));
+        buf.set_string(inner.x, y, label, Style::new().fg(theme.subtle));
         meter(
             buf,
+            theme,
             Rect::new(inner.x + LABEL, y, meter_width, 1),
             share(part, whole),
             colour,
@@ -48,7 +52,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
             inner.right().saturating_sub(VALUE - 1),
             y,
             format!("{:>6}", bytes(part)),
-            Style::new().fg(theme::TEXT),
+            Style::new().fg(theme.text),
         );
     }
     let graph_top = inner.y + 3;
@@ -59,7 +63,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
             .iter()
             .map(|s| share(s.mem_used, s.mem_total))
             .collect();
-        braille(buf, graph, &series, 100.0, GRAPH);
+        braille(buf, graph, &series, 100.0, &graph_colours(theme));
         graph
     } else {
         Rect::default()

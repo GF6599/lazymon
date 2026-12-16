@@ -5,17 +5,13 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 
 use crate::app::{App, Pane};
-use crate::theme;
+use crate::theme::Palette;
 use crate::ui::widgets::{braille, meter, pane};
 
 /// The graph colours from the bottom row to the top row.
-pub const GRAPH: &[Color] = &[
-    theme::PINE,
-    theme::FOAM,
-    theme::IRIS,
-    theme::GOLD,
-    theme::LOVE,
-];
+pub fn graph_colours(theme: &Palette) -> Vec<Color> {
+    vec![theme.pine, theme.foam, theme.iris, theme.gold, theme.love]
+}
 /// Below this width the cores move from beside the graph to under it.
 pub const NARROW: u16 = 100;
 /// The width of one core meter with its label and value, beside the graph.
@@ -23,17 +19,18 @@ const CORE_WIDTH: u16 = 22;
 const CORE_COLUMNS: u16 = 2;
 
 /// The colour of a figure by how busy it is, so a busy core or process stands out.
-pub fn level(percent: f32) -> Color {
+pub fn level(theme: &Palette, percent: f32) -> Color {
     match percent {
-        p if p >= 50.0 => theme::LOVE,
-        p if p >= 20.0 => theme::GOLD,
-        p if p >= 5.0 => theme::TEXT,
-        _ => theme::MUTED,
+        p if p >= 50.0 => theme.love,
+        p if p >= 20.0 => theme.gold,
+        p if p >= 5.0 => theme.text,
+        _ => theme.muted,
     }
 }
 
 /// Draws the pane and returns where its graph is.
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
+    let theme = app.theme;
     let last = app.sample(Pane::Cpu);
     let note = last.map_or_else(String::new, |s| format!("{} · {:.1}%", app.cpu_name, s.cpu));
     let inner = pane(buf, area, app, Pane::Cpu, &note);
@@ -76,7 +73,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
         )
     };
     let series: Vec<f32> = app.history.iter().map(|s| s.cpu).collect();
-    braille(buf, graph, &series, 100.0, GRAPH);
+    braille(buf, graph, &series, 100.0, &graph_colours(theme));
     let core_width = list.width / CORE_COLUMNS;
     for (i, usage) in last.cores.iter().enumerate() {
         let i = u16::try_from(i).unwrap_or(u16::MAX);
@@ -86,18 +83,19 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
         }
         let x = list.x + column * core_width;
         let y = list.y + line;
-        buf.set_string(x, y, format!("c{i:02}"), Style::new().fg(theme::MUTED));
+        buf.set_string(x, y, format!("c{i:02}"), Style::new().fg(theme.muted));
         meter(
             buf,
+            theme,
             Rect::new(x + 4, y, core_width - 10, 1),
             *usage,
-            theme::FOAM,
+            theme.foam,
         );
         buf.set_string(
             x + core_width - 5,
             y,
             format!("{:>3.0}%", usage),
-            Style::new().fg(level(*usage)),
+            Style::new().fg(level(theme, *usage)),
         );
     }
     graph

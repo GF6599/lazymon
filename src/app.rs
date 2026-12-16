@@ -7,6 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use ratatui::layout::{Position, Rect};
 
 use crate::sample::{Detail, HISTORY, History, Process, Reading, Sample};
+use crate::theme::{Palette, ROSE_PINE};
 use crate::tree::{self, Key, Load, Row, View};
 
 /// How often the monitor takes a sample and redraws.
@@ -210,6 +211,7 @@ pub struct App {
     /// new process that takes a used pid starts a line of its own.
     lines: HashMap<(u32, u64), Samples>,
     pub view: View,
+    pub theme: &'static Palette,
     pub shown: Shown,
     /// The pane that has the keys.
     pub focus: Pane,
@@ -284,6 +286,7 @@ impl App {
             processes: Vec::new(),
             lines: HashMap::new(),
             view: View::default(),
+            theme: &ROSE_PINE,
             shown: Shown::default(),
             focus: Pane::Proc,
             areas: [Rect::default(); Pane::ALL.len()],

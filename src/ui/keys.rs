@@ -6,7 +6,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Clear, Widget};
 
 use crate::app::Pane;
-use crate::theme;
+use crate::theme::Palette;
 use crate::ui::widgets::panel;
 
 /// The width of the key column of the list.
@@ -183,7 +183,7 @@ pub const KEYS: &[Key] = &[
 
 /// Draws the list of every key in a framed panel in the middle of `area`, each scope under its
 /// heading.
-pub fn draw(buf: &mut Buffer, area: Rect) {
+pub fn draw(buf: &mut Buffer, theme: &Palette, area: Rect) {
     let mut lines: Vec<(&str, &str)> = Vec::new();
     for scope in Scope::ALL {
         if !lines.is_empty() {
@@ -207,13 +207,13 @@ pub fn draw(buf: &mut Buffer, area: Rect) {
         height,
     );
     Clear.render(frame, buf);
-    let inner = panel(buf, frame, "keys", "any key closes", true);
+    let inner = panel(buf, theme, frame, "keys", "any key closes", true);
     let action_width = usize::from(inner.width.saturating_sub(KEY_WIDTH));
     for (y, (keys, action)) in (inner.y..inner.bottom()).zip(lines) {
         let colour = if action.is_empty() {
-            theme::SUBTLE
+            theme.subtle
         } else {
-            theme::GOLD
+            theme.gold
         };
         buf.set_stringn(
             inner.x + 1,
@@ -228,7 +228,7 @@ pub fn draw(buf: &mut Buffer, area: Rect) {
                 y,
                 action,
                 action_width,
-                Style::new().fg(theme::TEXT),
+                Style::new().fg(theme.text),
             );
         }
     }
@@ -239,13 +239,14 @@ mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
     use super::*;
+    use crate::theme::ROSE_PINE;
     use crate::ui::tests::row;
 
     #[test]
     fn the_list_names_every_key_and_its_action() {
         let area = Rect::new(0, 0, 100, 30);
         let mut buf = Buffer::empty(area);
-        draw(&mut buf, area);
+        draw(&mut buf, &ROSE_PINE, area);
         let all: String = (0..30).map(|y| row(&buf, y) + "\n").collect();
         assert!(all.contains(" keys "), "{all}");
         for key in KEYS {
@@ -258,6 +259,6 @@ mod tests {
     fn the_list_stays_inside_a_small_screen() {
         let area = Rect::new(0, 0, 30, 6);
         let mut buf = Buffer::empty(area);
-        draw(&mut buf, area);
+        draw(&mut buf, &ROSE_PINE, area);
     }
 }
