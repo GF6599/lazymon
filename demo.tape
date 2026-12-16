@@ -17,7 +17,7 @@ Enter
 Sleep 8s
 Screenshot .tmp/demo-start.png
 
-Down 3
+Down 1
 Sleep 1s
 Type "/sh"
 Sleep 1.5s
@@ -38,6 +38,18 @@ Type "k"
 Sleep 1.5s
 Screenshot .tmp/demo-kill.png
 Type "n"
+Sleep 1s
+Type "?"
+Sleep 2s
+Screenshot .tmp/demo-keys.png
+Type "x"
+Sleep 500ms
+Type "3"
+Type "4"
+Sleep 2s
+Screenshot .tmp/demo-panels.png
+Type "3"
+Type "4"
 Sleep 1s
 Type "q"
 Sleep 500ms
