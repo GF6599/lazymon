@@ -1558,6 +1558,7 @@ pub(crate) mod tests {
             app.rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
             ["p1", "p2", "p3", "p4"]
         );
+        assert!(app.view.toggled.is_empty(), "the old fold is gone");
     }
 
     #[test]
