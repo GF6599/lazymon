@@ -157,6 +157,12 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         scope: Scope::Any,
+        keys: "T",
+        action: "Go to the next theme, and keep it for the next start",
+        hint: Some(("T", "theme")),
+    },
+    Key {
+        scope: Scope::Any,
         keys: "Esc",
         action: "End the zoom, then go back to proc, then clear the filter",
         hint: None,

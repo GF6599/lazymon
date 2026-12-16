@@ -316,6 +316,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_theme_colours_every_cell_of_the_screen() {
+        use crate::theme::{NORD, ROSE_PINE};
+        let colours = |theme: &Palette| {
+            [
+                theme.base,
+                theme.surface,
+                theme.overlay,
+                theme.muted,
+                theme.subtle,
+                theme.text,
+                theme.gold,
+                theme.pine,
+                theme.foam,
+                theme.iris,
+                theme.highlight_med,
+                theme.highlight_high,
+            ]
+        };
+        let mut app = with_history(60);
+        app.theme = &NORD;
+        for help in [false, true] {
+            if help {
+                key(&mut app, crossterm::event::KeyCode::Char('?'));
+            }
+            let screen = render(&mut app, 160, 50);
+            assert_eq!(screen[(159, 49)].bg, NORD.base);
+            for cell in &screen.content {
+                for colour in [cell.fg, cell.bg] {
+                    assert!(!colours(&ROSE_PINE).contains(&colour), "{cell:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_size_draws_inside_the_screen() {
         for (width, height) in [(1, 1), (20, 5), (60, 24), (99, 30), (100, 30), (240, 70)] {
             let mut app = with_processes();

@@ -3,16 +3,18 @@
 //! ```text
 //! main ─► run() ─► loop { draw → wait for a key or the next sample → apply }
 //!              ├── app    State: the samples, the selection, the focus
+//!              ├── config Keeps the theme between starts
 //!              ├── gpu    Reads the Apple silicon GPU from the I/O registry
 //!              ├── ps     Reads the processes that the system hides from sysinfo
 //!              ├── sample Reads the machine and keeps the history
 //!              ├── signal Ends a process the reader chose
 //!              ├── ui     State → ratatui frame
 //!              ├── tree   Processes in parent order
-//!              └── theme  The Rose Pine palette
+//!              └── theme  The palettes
 //! ```
 
 mod app;
+mod config;
 mod gpu;
 mod ps;
 mod sample;
@@ -34,7 +36,13 @@ fn main() {
 
 /// Opens the alternate screen, runs the loop, and restores the terminal on every exit.
 fn run() -> std::io::Result<()> {
-    // The sampler starts before the terminal opens, so its error prints on a normal screen.
+    // The config and the sampler come before the terminal opens, so an error prints on a normal
+    // screen.
+    let config = config::path();
+    let theme = match &config {
+        Some(path) => config::load(path)?,
+        None => &theme::ROSE_PINE,
+    };
     let mut sampler = sample::Sampler::new()
         .map_err(|e| std::io::Error::other(format!("cannot read the system: {e}")))?;
     // try_init can fail after it has turned raw mode on, so its error path restores too.
@@ -59,6 +67,7 @@ fn run() -> std::io::Result<()> {
         crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture)?;
         let host = sysinfo::System::host_name().unwrap_or_else(|_| "localhost".into());
         let mut app = app::App::new(host);
+        app.theme = theme;
         app.cpu_name = sampler.cpu_name().to_owned();
         app.disk_name = sampler.disk_name().to_owned();
         app.gpu_name = gpu::model().unwrap_or_default();
@@ -81,6 +90,12 @@ fn run() -> std::io::Result<()> {
                         }
                     });
                 }
+            }
+            if std::mem::take(&mut app.save_theme)
+                && let Some(path) = &config
+                && let Err(e) = config::save(path, app.theme)
+            {
+                app.notice = Some(format!("theme not saved: {e}"));
             }
             if app.should_quit {
                 return Ok(());

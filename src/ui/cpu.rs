@@ -12,6 +12,7 @@ use crate::ui::widgets::{braille, meter, pane};
 pub fn graph_colours(theme: &Palette) -> Vec<Color> {
     vec![theme.pine, theme.foam, theme.iris, theme.gold, theme.love]
 }
+
 /// Below this width the cores move from beside the graph to under it.
 pub const NARROW: u16 = 100;
 /// The width of one core meter with its label and value, beside the graph.
