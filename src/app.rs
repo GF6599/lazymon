@@ -345,15 +345,14 @@ impl App {
         self.rebuild();
     }
 
-    /// The last samples of `members` added up, at most `most` of them and oldest first. A
-    /// process that this app has not seen has none.
-    pub fn samples(&self, members: &[(u32, u64)], most: usize) -> Line {
+    /// The last two minutes of samples for `members`, summed from the newest back.
+    pub fn samples(&self, members: &[(u32, u64)]) -> Line {
         let found: Vec<&Samples> = members
             .iter()
             .filter_map(|key| self.lines.get(key))
             .collect();
         let longest = found.iter().map(|s| s.cpu.len()).max().unwrap_or(0);
-        let empty = vec![0.0; longest.min(most)];
+        let empty = vec![0.0; longest.min(LINE)];
         let mut line = Line {
             cpu: empty.clone(),
             memory: empty.clone(),
@@ -369,11 +368,14 @@ impl App {
 
     /// The mean load of each process over the last [`RANK`] samples.
     fn steady(&self) -> Vec<Load> {
-        let mean = |values: &[f32]| values.iter().sum::<f32>() / values.len().max(1) as f32;
+        let mean = |values: &[f32]| {
+            let recent = &values[values.len().saturating_sub(RANK)..];
+            recent.iter().sum::<f32>() / recent.len() as f32
+        };
         self.processes
             .iter()
             .map(|p| {
-                let line = self.samples(&[(p.pid, p.start)], RANK);
+                let line = &self.lines[&(p.pid, p.start)];
                 Load {
                     cpu: mean(&line.cpu),
                     gpu: p.gpu.map(|_| mean(&line.gpu)),
@@ -381,6 +383,17 @@ impl App {
                 }
             })
             .collect()
+    }
+
+    /// Sums CPU use into the trailing cells, aligned to the latest sample.
+    pub fn cpu_tail<'a>(&self, members: &[(u32, u64)], cells: &'a mut [f32]) -> &'a [f32] {
+        cells.fill(0.0);
+        let mut count = 0;
+        for line in members.iter().filter_map(|key| self.lines.get(key)) {
+            add(cells, &line.cpu, |value| value);
+            count = count.max(line.cpu.len());
+        }
+        &cells[cells.len().saturating_sub(count)..]
     }
 
     /// Orders the rows again and keeps the selection on its process while it is listed.
@@ -1308,7 +1321,7 @@ pub(crate) mod tests {
             p.gpu = Some(n as f32);
             app.apply(reading_of(vec![p]));
         }
-        let line = app.samples(&[(1, 0)], LINE);
+        let line = app.samples(&[(1, 0)]);
         assert_eq!(line.cpu.len(), LINE);
         assert_eq!(line.cpu.first(), Some(&6.0));
         assert_eq!(line.cpu.last(), Some(&((LINE + 5) as f32)));
@@ -1323,8 +1336,8 @@ pub(crate) mod tests {
         let mut reused = process(1, None, 5.0);
         reused.start = 7;
         app.apply(reading_of(vec![reused]));
-        assert_eq!(app.samples(&[(1, 7)], LINE).cpu, [5.0]);
-        assert!(app.samples(&[(1, 0)], LINE).cpu.is_empty());
+        assert_eq!(app.samples(&[(1, 7)]).cpu, [5.0]);
+        assert!(app.samples(&[(1, 0)]).cpu.is_empty());
     }
 
     #[test]
@@ -1336,8 +1349,8 @@ pub(crate) mod tests {
             process(2, Some(1), 30.0),
         ]));
         let both = [(1, 0), (2, 0)];
-        assert_eq!(app.samples(&both, LINE).cpu, [5.0, 36.0]);
-        assert_eq!(app.samples(&both, 1).cpu, [36.0]);
+        assert_eq!(app.samples(&both).cpu, [5.0, 36.0]);
+        assert_eq!(app.cpu_tail(&both, &mut [0.0]), [36.0]);
     }
 
     #[test]

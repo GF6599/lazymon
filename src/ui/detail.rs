@@ -9,7 +9,7 @@ use crate::theme::Palette;
 use crate::tree::{Load, Row};
 use crate::ui::proc::{SPARK_FLOOR, clip};
 use crate::ui::units::{bytes, span};
-use crate::ui::widgets::{braille, pane};
+use crate::ui::widgets::{SAMPLES, braille, pane};
 use crate::ui::{cpu, gpu, mem};
 
 /// A pane at least this tall lists the facts in two columns, a lower one puts them on one line.
@@ -55,7 +55,22 @@ impl Graph {
         }
         let top = self.samples.iter().fold(self.floor, |a, b| a.max(*b));
         let graph = Rect::new(area.x, area.y + 1, area.width, area.height - 1);
-        braille(buf, graph, &self.samples, top, &self.colours);
+        let columns = usize::from(area.width) * usize::from(SAMPLES);
+        if columns == 0 || graph.height == 0 {
+            return;
+        }
+        if columns >= LINE {
+            braille(buf, graph, &self.samples, top, &self.colours);
+        } else {
+            // Each dot keeps the peak in its interval. A young process starts at the right.
+            let mut peaks = vec![0.0_f32; columns];
+            let first = LINE - self.samples.len();
+            for (tick, &value) in (first..LINE).zip(&self.samples) {
+                let column = tick * columns / LINE;
+                peaks[column] = peaks[column].max(value);
+            }
+            braille(buf, graph, &peaks, top, &self.colours);
+        }
     }
 }
 
@@ -72,7 +87,7 @@ impl Graphs {
     /// label.
     fn new(app: &App, of: &str, load: Load, members: &[(u32, u64)]) -> Self {
         let theme = app.theme;
-        let line = app.samples(members, LINE);
+        let line = app.samples(members);
         let memory = if load.memory == 0 {
             "-".to_owned()
         } else {
@@ -433,6 +448,24 @@ mod tests {
         }
         let graph: String = (9..14).map(|y| row(&buf, y)).collect();
         assert!(has_braille(&graph), "{shown}");
+    }
+
+    #[test]
+    fn a_narrow_detail_graph_keeps_an_early_cpu_peak() {
+        let mut app = App::new("host".into());
+        for tick in 0..LINE {
+            let cpu = if tick == LINE / 4 { 100.0 } else { 0.0 };
+            app.apply(reading_of(vec![process(42, None, cpu)]));
+        }
+        let buf = drawn(&app, 64, 23);
+        let cpu_label = (0..buf.area.height)
+            .find(|&y| row(&buf, y).contains("last 2 min"))
+            .unwrap();
+        let graph = row(&buf, cpu_label + 1);
+        let peak = graph
+            .chars()
+            .position(|c| ('\u{2801}'..='\u{28ff}').contains(&c));
+        assert_eq!(peak, Some(16), "{graph}");
     }
 
     #[test]
