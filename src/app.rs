@@ -188,8 +188,8 @@ pub enum Mode {
     Browse,
     /// Keys type the filter.
     Filter,
-    /// The list of keys is open, and any key closes it.
-    Help,
+    /// Page of the open key list, starting at zero.
+    Help(usize),
     /// `y` ends the process, any other key keeps it.
     Confirm { pid: u32, start: u64, name: String },
 }
@@ -574,7 +574,7 @@ impl App {
     pub fn on_mouse(&mut self, event: MouseEvent) {
         let click = event.kind == MouseEventKind::Down(MouseButton::Left);
         match self.mode {
-            Mode::Help => {
+            Mode::Help(_) => {
                 if click {
                     self.mode = Mode::Browse;
                 }
@@ -636,7 +636,11 @@ impl App {
                 }
                 self.mode = Mode::Browse;
             }
-            Mode::Help => self.mode = Mode::Browse,
+            Mode::Help(page) => match key.code {
+                KeyCode::PageDown => self.mode = Mode::Help(page.saturating_add(1)),
+                KeyCode::PageUp => self.mode = Mode::Help(page.saturating_sub(1)),
+                _ => self.mode = Mode::Browse,
+            },
             Mode::Browse => {
                 self.notice = None;
                 let prefix = self.prefix.take();
@@ -717,7 +721,7 @@ impl App {
                 self.go_to(Pane::Proc);
                 self.mode = Mode::Filter;
             }
-            KeyCode::Char('?') => self.mode = Mode::Help,
+            KeyCode::Char('?') => self.mode = Mode::Help(0),
             KeyCode::Char(c @ '1'..='7') => {
                 self.go_to(Pane::ALL[usize::from(c as u8 - b'1')]);
             }
@@ -951,10 +955,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_question_mark_opens_the_keys_and_the_next_key_only_closes_them() {
+    fn q_closes_the_help_without_quitting() {
         let mut app = App::new("host".into());
         press_char(&mut app, '?');
-        assert_eq!(app.mode, Mode::Help);
+        assert_eq!(app.mode, Mode::Help(0));
         press_char(&mut app, 'q');
         assert_eq!(app.mode, Mode::Browse);
         assert!(!app.should_quit);

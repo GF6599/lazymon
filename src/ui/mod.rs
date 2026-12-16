@@ -31,8 +31,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     frame.render_widget(Block::new().style(Style::new().bg(theme.base)), area);
     chrome::top(frame, area, app);
-    let areas = layout::split(area, app.shown);
-    app.areas = areas.list();
+    app.areas = layout::split(area, app.shown);
     app.screen = layout::body(area);
     if app.drawn(app.focus).is_empty() && app.focus != Pane::Proc {
         let name = app.focus.name();
@@ -74,8 +73,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         proc::draw(buf, list, app);
     }
     chrome::keys(frame, area, app);
-    if app.mode == crate::app::Mode::Help {
-        keys::draw(frame.buffer_mut(), theme, area);
+    if let crate::app::Mode::Help(page) = &mut app.mode {
+        keys::draw(frame.buffer_mut(), theme, area, page);
     }
 }
 
@@ -100,6 +99,7 @@ fn moment(buf: &mut Buffer, theme: &Palette, graph: Rect, back: usize) {
 pub(crate) mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+    use crossterm::event::KeyCode;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
@@ -243,7 +243,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_graph_read_back_shows_the_figures_and_the_line_of_that_moment() {
-        use crossterm::event::KeyCode;
         let mut app = with_history(90);
         key(&mut app, KeyCode::Char('1'));
         render(&mut app, 160, 50);
@@ -347,6 +346,49 @@ pub(crate) mod tests {
                     assert!(!colours(&ROSE_PINE).contains(&colour), "{cell:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn short_screens_keep_the_selected_process_visible() {
+        for (width, height) in [(80, 24), (99, 30), (164, 46)] {
+            let mut app = with_processes();
+            // Given a process list with two running processes
+            for (press, name) in [(None, "[p1]"), (Some(KeyCode::Down), "[p2]")] {
+                // When the selection changes
+                if let Some(press) = press {
+                    key(&mut app, press);
+                }
+                let screen = render(&mut app, width, height);
+                // Then the process list shows the selection brackets around its name
+                assert!(
+                    (0..height).any(|y| row(&screen, y).contains(name)),
+                    "{name} at {width}x{height}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn short_help_pages_reach_the_quit_binding_and_return_to_the_first_page() {
+        use crossterm::event::KeyCode;
+        let mut app = with_processes();
+        key(&mut app, KeyCode::Char('?'));
+        // When the reader pages forward and back
+        for (press, binding) in [
+            (None, "j, k"),
+            (Some(KeyCode::PageDown), "q, Ctrl-C"),
+            (Some(KeyCode::PageUp), "j, k"),
+        ] {
+            if let Some(press) = press {
+                key(&mut app, press);
+            }
+            let screen = render(&mut app, 80, 24);
+            // Then the requested binding is visible on that page
+            assert!(
+                (0..24).any(|y| row(&screen, y).contains(binding)),
+                "{binding}"
+            );
         }
     }
 
