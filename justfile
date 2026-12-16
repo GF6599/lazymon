@@ -50,3 +50,17 @@ deny:
 [group('dev')]
 check: lint test deny
     cargo fmt --all -- --check
+
+# Build the release binary, sign it ad hoc, and copy it to dist/
+[group('deploy')]
+build:
+    cargo build --locked --release
+    mkdir -p dist
+    cp target/release/lazytop dist/
+    codesign --force --sign - dist/lazytop
+
+# Install the dist binary to ~/self-made-bin/ as a new file, because macOS kills a binary rewritten in place
+[group('deploy')]
+ship: build
+    cp dist/lazytop ~/self-made-bin/lazytop.new
+    mv -f ~/self-made-bin/lazytop.new ~/self-made-bin/lazytop
