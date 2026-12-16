@@ -65,10 +65,10 @@ pub struct Detail {
     pub command: String,
     /// Such as `Sleeping` or `Runnable`.
     pub state: String,
-    /// Seconds since the process started.
-    pub run_time: u64,
-    /// The CPU time the process used, in milliseconds.
-    pub cpu_time: u64,
+    /// Seconds since the process started. `None` where the system hides the start.
+    pub run_time: Option<u64>,
+    /// The CPU time the process used, in milliseconds. `None` where the system hides it.
+    pub cpu_time: Option<u64>,
     pub threads: Option<u32>,
 }
 
@@ -225,6 +225,8 @@ impl Sampler {
             .system
             .process(id)
             .filter(|p| p.start_time() == start)?;
+        // The system hides the task of another user's process, so its start reads as 0, 1970.
+        let hidden = start == 0;
         let command = process
             .cmd()
             .iter()
@@ -234,8 +236,8 @@ impl Sampler {
         Some(Detail {
             command: printable(&command),
             state: process.status().to_string(),
-            run_time: process.run_time(),
-            cpu_time: process.accumulated_cpu_time(),
+            run_time: (!hidden).then(|| process.run_time()),
+            cpu_time: (!hidden).then(|| process.accumulated_cpu_time()),
             threads: threads(pid),
         })
     }
@@ -403,6 +405,24 @@ mod tests {
         assert!(!detail.state.is_empty());
         assert!(detail.threads.unwrap() >= 1);
         assert!(sampler.detail(me.pid, me.start + 1).is_none());
+    }
+
+    #[test]
+    fn a_process_whose_start_the_system_hides_has_no_run_time_or_cpu_time() {
+        let mut sampler = Sampler::new().unwrap();
+        let launchd = sampler
+            .read()
+            .processes
+            .into_iter()
+            .find(|p| p.pid == 1)
+            .expect("launchd");
+        let detail = sampler.detail(1, launchd.start).expect("a detail");
+        // A normal user cannot read the task of launchd, so its start reads as 0.
+        if launchd.start == 0 {
+            assert_eq!((detail.run_time, detail.cpu_time), (None, None));
+        } else {
+            assert!(detail.run_time.is_some());
+        }
     }
 
     #[test]

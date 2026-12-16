@@ -79,8 +79,13 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
     } else {
         process.user.clone()
     };
-    let started = detail.map_or_else(dash, |d| span(d.run_time));
-    let cpu_time = detail.map_or_else(dash, |d| span(d.cpu_time / 1_000));
+    let started = detail.and_then(|d| d.run_time).map_or_else(dash, span);
+    let started_ago = detail
+        .and_then(|d| d.run_time)
+        .map_or_else(dash, |s| format!("{} ago", span(s)));
+    let cpu_time = detail
+        .and_then(|d| d.cpu_time)
+        .map_or_else(dash, |ms| span(ms / 1_000));
     let threads = detail
         .and_then(|d| d.threads)
         .map_or_else(dash, |n| n.to_string());
@@ -169,7 +174,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
     let facts = [
         ("parent", parent),
         ("user", user),
-        ("started", format!("{started} ago")),
+        ("started", started_ago),
         ("cpu time", cpu_time),
         ("threads", threads),
         ("state", state),
@@ -256,8 +261,8 @@ mod tests {
                 Detail {
                     command: "/System/Library/VirtualMachine --vm-id 42".into(),
                     state: "Sleeping".into(),
-                    run_time: 2 * 86_400 + 16 * 3_600 + 5,
-                    cpu_time: (38 * 3_600 + 17 * 60 + 24) * 1_000,
+                    run_time: Some(2 * 86_400 + 16 * 3_600 + 5),
+                    cpu_time: Some((38 * 3_600 + 17 * 60 + 24) * 1_000),
                     threads: Some(27),
                 },
             ));
@@ -332,6 +337,23 @@ mod tests {
             "{label}"
         );
         assert!(has_braille(&row(&buf, 5)), "{}", text(&buf));
+    }
+
+    #[test]
+    fn hidden_times_read_as_dashes() {
+        let mut app = app_on_child(true);
+        if let Some((_, detail)) = app.detail.as_mut() {
+            detail.run_time = None;
+            detail.cpu_time = None;
+        }
+        let tall = text(&drawn(&app, 64, 23));
+        assert!(!tall.contains("ago"), "{tall}");
+        assert!(tall.contains("cpu time  -"), "{tall}");
+        let strip = row(&drawn(&app, 80, 9), 3);
+        assert!(
+            strip.contains("up - ·") && strip.contains("· - cpu"),
+            "{strip}"
+        );
     }
 
     #[test]
