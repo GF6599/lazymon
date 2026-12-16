@@ -1,6 +1,6 @@
 # 📊 lazytop
 
-A system monitor for the terminal. One screen shows the CPU, memory, network, disk and GPU as graphs over the last minutes, and a process tree under them that you can filter, sort, fold and end a process from.
+A system monitor for the terminal. One screen shows the CPU, memory, network, disk and GPU as graphs over the last minutes, and a process tree under them that you can filter, sort, fold and end a process from. A pane beside the tree shows the selected process in depth.
 
 ![lazytop demo](doc/demo.gif)
 
@@ -40,6 +40,7 @@ The screen redraws every 500 ms. The bottom row names the keys for what you are 
 - **CPU.** The graph is the whole CPU, and the meters beside it are the cores. A process figure is a share of one core, so a process busy on four cores reads 400.
 - **Process tree.** Each process sits under its parent, and siblings sort by the chosen column. A subtree that uses no CPU and no GPU folds into one row with the count it hides, such as `+12`, so the busy processes stay in view. `Enter` turns the fold of one process the other way. A filter matches a name or a pid in any case, and shows the matches as a flat list.
 - **Selection.** The top row stays selected until you move. After a move, the selection follows its process when the order changes.
+- **Detail pane.** The pane shows the selected process: its command line, parent, user, run time, CPU time, thread count and state, and graphs of its CPU, memory and GPU over the last 2 minutes. lazytop keeps those 2 minutes for every process, so the graphs are full as soon as you select a row. A wide screen puts the pane right of the tree, and a narrow one puts it under the tree when the tree keeps 10 rows. sysinfo gives a thread count on Linux only, so lazytop asks `ps` for the selected process. macOS hides the times and the command of another user's process, and the pane shows `-` for them.
 - **Disk.** On macOS the panel follows the data volume, where your files live, and not the sealed system volume at `/`.
 - **GPU.** The figures come from the I/O registry through `ioreg`, which needs no root. Apple does not document those keys, so when a macOS release drops them the panel shows `unavailable` and the rest of lazytop works. The `gpu%` of a process comes from the same registry: the GPU time of its queues over the last tick. Work on several queues can overlap, so one process can pass 100. Where the registry lists no GPU clients, the column shows `-`.
 - **Ending a process.** `k` and `y` send SIGTERM through `/bin/kill`. lazytop checks the start time of the process first, so it never signals a new process that took the same pid while the prompt was open. A process of another user needs more rights than lazytop has, and the bottom row shows the refusal.
