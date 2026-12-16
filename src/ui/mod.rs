@@ -13,23 +13,35 @@ mod units;
 mod widgets;
 
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::Block;
 
 use crate::app::App;
 use crate::theme;
 
+/// How a panel that only reads the state draws itself.
+type Draw = fn(&mut Buffer, Rect, &App);
+
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     frame.render_widget(Block::new().style(Style::new().bg(theme::BASE)), area);
     chrome::top(frame, area, app);
-    let areas = layout::split(area);
+    let areas = layout::split(area, app.shown);
     let buf = frame.buffer_mut();
-    cpu::draw(buf, areas.cpu, app);
-    mem::draw(buf, areas.mem, app);
-    net::draw(buf, areas.net, app);
-    disk::draw(buf, areas.disk, app);
-    gpu::draw(buf, areas.gpu, app);
+    let small: [(Rect, Draw); 5] = [
+        (areas.cpu, cpu::draw),
+        (areas.mem, mem::draw),
+        (areas.net, net::draw),
+        (areas.disk, disk::draw),
+        (areas.gpu, gpu::draw),
+    ];
+    for (area, draw) in small {
+        if !area.is_empty() {
+            draw(buf, area, app);
+        }
+    }
     proc::draw(buf, areas.proc, app);
     chrome::keys(frame, area, app);
     if app.mode == crate::app::Mode::Help {
