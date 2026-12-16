@@ -18,7 +18,8 @@ Sleep 8s
 Screenshot .tmp/demo-start.png
 
 Down 1
-Sleep 1s
+Sleep 2s
+Screenshot .tmp/demo-detail.png
 Type "/sh"
 Sleep 1.5s
 Screenshot .tmp/demo-filter.png
