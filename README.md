@@ -32,6 +32,7 @@ The screen redraws every 500 ms. The bottom row names the keys for what you are 
 | `Enter` | Open or close the fold of the selected process |
 | `k` | End the selected process, after you answer `y` |
 | `1` to `5` | Show or hide the cpu, mem, net, disk or gpu panel. The process tree takes the rows |
+| Mouse | The wheel moves the selection, a click selects a row, and a click on the title of a small panel hides it. Hold `Shift` to select text in most terminals, Ghostty too |
 | `q`, `Ctrl-C` | Quit |
 
 ## How it reads the machine

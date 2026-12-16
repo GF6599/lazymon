@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::{Position, Rect};
 
 use crate::sample::{HISTORY, History, Process, Reading};
 use crate::tree::{self, Row, View};
@@ -19,6 +20,9 @@ pub fn next_tick(due: Instant, now: Instant) -> Instant {
 
 /// How many CPU samples each process keeps for the sparkline in its row.
 pub const SPARK: usize = 10;
+
+/// How far one step of the mouse wheel moves the selection.
+const WHEEL: isize = 3;
 
 /// How far Page Up and Page Down move the selection.
 const PAGE: isize = 10;
@@ -90,6 +94,10 @@ pub struct App {
     spark: HashMap<(u32, u64), Vec<f32>>,
     pub view: View,
     pub shown: Shown,
+    /// Where the last frame drew each small panel, so a click can find it.
+    pub panel_areas: [(Panel, Rect); 5],
+    /// Where the last frame drew the proc panel.
+    pub proc_area: Rect,
     /// The processes as the view shows them.
     pub rows: Vec<Row>,
     /// The index of the selected row.
@@ -125,6 +133,8 @@ impl App {
             spark: HashMap::new(),
             view: View::default(),
             shown: Shown::default(),
+            panel_areas: Panel::ALL.map(|panel| (panel, Rect::default())),
+            proc_area: Rect::default(),
             rows: Vec::new(),
             selected: 0,
             followed: None,
@@ -196,6 +206,48 @@ impl App {
 
     fn move_by(&mut self, rows: isize) {
         self.select(self.selected.saturating_add_signed(rows));
+    }
+
+    /// The wheel moves the selection, a click on a process row selects it, and a click on the
+    /// title row of a small panel hides that panel. A click closes the key list.
+    pub fn on_mouse(&mut self, event: MouseEvent) {
+        let click = event.kind == MouseEventKind::Down(MouseButton::Left);
+        match self.mode {
+            Mode::Help => {
+                if click {
+                    self.mode = Mode::Browse;
+                }
+                return;
+            }
+            Mode::Browse => {}
+            Mode::Filter | Mode::Confirm { .. } => return,
+        }
+        match event.kind {
+            MouseEventKind::ScrollDown => self.move_by(WHEEL),
+            MouseEventKind::ScrollUp => self.move_by(-WHEEL),
+            _ if click => self.click(Position::new(event.column, event.row)),
+            _ => {}
+        }
+    }
+
+    fn click(&mut self, at: Position) {
+        if let Some((panel, _)) = self
+            .panel_areas
+            .iter()
+            .find(|(_, area)| area.contains(at) && at.y == area.y)
+        {
+            self.shown.toggle(*panel);
+            return;
+        }
+        // The list starts under the top rule and the column names, and ends above the bottom rule.
+        let top = self.proc_area.y + 2;
+        let bottom = self.proc_area.bottom().saturating_sub(1);
+        if self.proc_area.contains(at) && (top..bottom).contains(&at.y) {
+            let index = self.proc_offset + usize::from(at.y - top);
+            if index < self.rows.len() {
+                self.select(index);
+            }
+        }
     }
 
     pub fn on_key(&mut self, key: KeyEvent) {
@@ -550,6 +602,75 @@ pub(crate) mod tests {
         app.apply(reading_of(vec![reused]));
         assert_eq!(app.cpu_line(1, 7), &[5.0]);
         assert!(app.cpu_line(1, 0).is_empty());
+    }
+
+    fn mouse(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {
+        app.on_mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        });
+    }
+
+    fn many_roots(count: u32) -> Reading {
+        reading_of(
+            (1..=count)
+                .map(|pid| process(pid, None, (count - pid) as f32))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn the_wheel_moves_the_selection() {
+        let mut app = App::new("host".into());
+        app.apply(many_roots(20));
+        mouse(&mut app, MouseEventKind::ScrollDown, 5, 5);
+        assert_eq!(app.selected, 3);
+        mouse(&mut app, MouseEventKind::ScrollUp, 5, 5);
+        assert_eq!(app.selected, 0);
+    }
+
+    #[test]
+    fn a_click_on_a_process_row_selects_it() {
+        let mut app = App::new("host".into());
+        app.apply(many_roots(20));
+        app.proc_area = Rect::new(0, 10, 120, 12);
+        app.proc_offset = 4;
+        // The frame takes row 10 and the column names row 11, so row 14 shows row 4 + 2.
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 30, 14);
+        assert_eq!(app.selected, 6);
+        assert_eq!(selected_pid(&app), 7);
+    }
+
+    #[test]
+    fn a_click_on_the_column_names_or_beside_the_list_selects_nothing() {
+        let mut app = App::new("host".into());
+        app.apply(many_roots(3));
+        app.proc_area = Rect::new(0, 10, 120, 12);
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 30, 11);
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 30, 19);
+        assert_eq!(app.selected, 0);
+    }
+
+    #[test]
+    fn a_click_on_the_title_row_of_a_small_panel_hides_it() {
+        let mut app = App::new("host".into());
+        app.panel_areas[1] = (Panel::Mem, Rect::new(0, 5, 40, 8));
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 6);
+        assert!(app.shown.has(Panel::Mem));
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 5);
+        assert!(!app.shown.has(Panel::Mem));
+    }
+
+    #[test]
+    fn a_click_closes_the_key_list_and_does_nothing_else() {
+        let mut app = App::new("host".into());
+        app.panel_areas[1] = (Panel::Mem, Rect::new(0, 5, 40, 8));
+        press_char(&mut app, '?');
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 5);
+        assert_eq!(app.mode, Mode::Browse);
+        assert!(app.shown.has(Panel::Mem));
     }
 
     #[test]
