@@ -14,6 +14,7 @@ use crate::ui::widgets::{panel, spark};
 const PID: u16 = 7;
 const USER: u16 = 9;
 const MEM: u16 = 7;
+const GPU: u16 = 7;
 const CPU: u16 = 7;
 const BAR: u16 = 10;
 /// The lowest top of the scale of a row sparkline, as a share of one core. Each line scales to
@@ -40,7 +41,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
     );
     let inner = panel(buf, area, "proc", &note, true);
     let wide = area.width >= NARROW;
-    let fixed = PID + 1 + MEM + CPU + if wide { USER + BAR } else { 0 };
+    let fixed = PID + 1 + MEM + GPU + CPU + if wide { USER + BAR } else { 0 };
     if inner.height < 2 || inner.width < fixed + 8 {
         return;
     }
@@ -49,7 +50,8 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
     let name_x = marker_x + 1;
     let user_x = name_x + name_width;
     let mem_x = user_x + if wide { USER } else { 0 };
-    let cpu_x = mem_x + MEM;
+    let gpu_x = mem_x + MEM;
+    let cpu_x = gpu_x + GPU;
     let bar_x = cpu_x + CPU;
 
     let head = Style::new().fg(theme::MUTED).add_modifier(Modifier::BOLD);
@@ -59,6 +61,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
         buf.set_string(user_x, inner.y, "user", head);
     }
     buf.set_string(mem_x, inner.y, format!("{:>6}", "mem"), head);
+    buf.set_string(gpu_x, inner.y, format!("{:>6}", "gpu%"), head);
     buf.set_string(cpu_x, inner.y, format!("{:>6}", "cpu%"), head);
 
     let height = usize::from(inner.height - 1);
@@ -143,6 +146,11 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
             ),
             Style::new().fg(theme::FOAM),
         );
+        let (gpu, gpu_colour) = process.gpu.map_or_else(
+            || ("-".to_owned(), theme::MUTED),
+            |gpu| (format!("{gpu:.1}"), level(gpu)),
+        );
+        buf.set_string(gpu_x, y, format!("{gpu:>6}"), Style::new().fg(gpu_colour));
         let colour = level(process.cpu);
         buf.set_string(
             cpu_x,
@@ -211,7 +219,7 @@ mod tests {
     #[test]
     fn a_wide_panel_heads_every_column() {
         let header = row(&drawn(&mut app_with(3), 120, 10), 1);
-        for name in ["pid", "name", "user", "mem", "cpu%"] {
+        for name in ["pid", "name", "user", "mem", "gpu%", "cpu%"] {
             assert!(header.contains(name), "{name} in {header}");
         }
     }
@@ -220,7 +228,10 @@ mod tests {
     fn a_narrow_panel_drops_the_user() {
         let header = row(&drawn(&mut app_with(3), 60, 10), 1);
         assert!(!header.contains("user"), "{header}");
-        assert!(header.contains("cpu%"), "{header}");
+        assert!(
+            header.contains("gpu%") && header.contains("cpu%"),
+            "{header}"
+        );
     }
 
     #[test]
@@ -274,11 +285,12 @@ mod tests {
         let mut hidden = process(1, None, 0.0);
         hidden.user = String::new();
         hidden.memory = 0;
+        hidden.gpu = None;
         let mut app = App::new("host".into());
         app.apply(reading_of(vec![hidden]));
         let line = row(&drawn(&mut app, 120, 10), 2);
         let figures: Vec<&str> = line.split_whitespace().collect();
-        assert!(figures.ends_with(&["-", "-", "0.0", "│"]), "{line}");
+        assert!(figures.ends_with(&["-", "-", "-", "0.0", "│"]), "{line}");
     }
 
     #[test]
@@ -298,6 +310,17 @@ mod tests {
         }
         let line = row(&drawn(&mut app, 120, 10), 2);
         assert!(line.contains("▂▄│"), "{line}");
+    }
+
+    #[test]
+    fn a_row_gives_the_gpu_share_before_the_cpu() {
+        let mut busy = process(1, None, 3.0);
+        busy.gpu = Some(42.5);
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![busy]));
+        let line = row(&drawn(&mut app, 60, 10), 2);
+        let figures: Vec<&str> = line.split_whitespace().collect();
+        assert!(figures.ends_with(&["42.5", "3.0", "│"]), "{line}");
     }
 
     #[test]
