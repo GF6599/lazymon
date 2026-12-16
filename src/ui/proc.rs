@@ -20,7 +20,22 @@ const BAR: u16 = 10;
 const BAR_CELL: &str = "■";
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
-    let note = format!("tree · cpu ↓ · {} processes", app.rows.len());
+    let view = &app.view;
+    let shape = if view.flat || !view.filter.is_empty() {
+        "list"
+    } else {
+        "tree"
+    };
+    let filter = if view.filter.is_empty() {
+        String::new()
+    } else {
+        format!("/{} · ", view.filter)
+    };
+    let note = format!(
+        "{filter}{shape} · {} · {} processes",
+        view.sort.label(),
+        app.rows.len()
+    );
     let inner = panel(buf, area, "proc", &note, true);
     let wide = area.width >= NARROW;
     let fixed = PID + 1 + MEM + CPU + if wide { USER + BAR } else { 0 };
@@ -95,6 +110,18 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
             let marker = Style::new().fg(theme::MARKER).add_modifier(Modifier::BOLD);
             buf.set_string(marker_x, y, "[", marker);
             buf.set_string(name_end, y, "]", marker);
+        }
+        if row.hidden > 0 {
+            let after = name_end + u16::from(on) + 1;
+            if after < user_x {
+                buf.set_stringn(
+                    after,
+                    y,
+                    format!("+{}", row.hidden),
+                    usize::from(user_x - after),
+                    Style::new().fg(theme::MUTED),
+                );
+            }
         }
 
         if wide {
@@ -207,6 +234,28 @@ mod tests {
         let shown: String = (2..9).map(|y| row(&buf, y)).collect();
         assert!(shown.contains("[p31]"), "{shown}");
         assert!(app.proc_offset > 0);
+    }
+
+    #[test]
+    fn the_title_gives_the_shape_the_sort_and_the_filter() {
+        let mut app = app_with(3);
+        app.view.flat = true;
+        app.view.sort = crate::tree::Sort::Memory;
+        app.view.filter = "p".into();
+        let top = row(&drawn(&mut app, 120, 10), 0);
+        assert!(top.contains("/p · list · mem ↓ · 3 processes"), "{top}");
+    }
+
+    #[test]
+    fn a_folded_row_counts_what_it_hides() {
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![
+            process(1, None, 0.0),
+            process(2, Some(1), 0.0),
+            process(3, Some(2), 0.0),
+        ]));
+        let line = row(&drawn(&mut app, 120, 10), 2);
+        assert!(line.contains("p1] +2"), "{line}");
     }
 
     #[test]

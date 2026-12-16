@@ -5,7 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::app::{App, TICK};
+use crate::app::{App, Mode, TICK};
 use crate::theme;
 
 /// The powerline separators. Ghostty and other modern terminals draw them without a Nerd Font.
@@ -13,7 +13,15 @@ const POINT_RIGHT: &str = "\u{e0b0}";
 const POINT_LEFT: &str = "\u{e0b2}";
 
 /// The keys that work now, in the order the footer lists them.
-const KEYS: &[(&str, &str)] = &[("q", "quit"), ("↑↓", "move")];
+const KEYS: &[(&str, &str)] = &[
+    ("q", "quit"),
+    ("↑↓", "move"),
+    ("/", "filter"),
+    ("s", "sort"),
+    ("t", "tree"),
+    ("⏎", "fold"),
+    ("k", "kill"),
+];
 
 struct Segment {
     text: String,
@@ -122,7 +130,7 @@ fn uptime(seconds: u64) -> String {
     format!("{days}d {hours}h {minutes}m")
 }
 
-pub fn keys(frame: &mut Frame, area: Rect) {
+pub fn keys(frame: &mut Frame, area: Rect, app: &App) {
     if area.height == 0 {
         return;
     }
@@ -132,16 +140,40 @@ pub fn keys(frame: &mut Frame, area: Rect) {
         width: area.width.saturating_sub(1),
         height: 1,
     };
+    let key = Style::new().fg(theme::GOLD).add_modifier(Modifier::BOLD);
+    let label = Style::new().fg(theme::MUTED);
+    let hint = |spans: &mut Vec<Span<'static>>, k: &'static str, l: &str| {
+        spans.push(Span::styled(k, key));
+        spans.push(Span::styled(format!(" {l}  "), label));
+    };
     let mut spans = Vec::new();
-    for (key, label) in KEYS {
-        spans.push(Span::styled(
-            *key,
-            Style::new().fg(theme::GOLD).add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(
-            format!(" {label}  "),
-            Style::new().fg(theme::MUTED),
-        ));
+    match &app.mode {
+        Mode::Filter => {
+            spans.push(Span::styled("/", key));
+            spans.push(Span::styled(
+                app.view.filter.clone(),
+                Style::new().fg(theme::TEXT),
+            ));
+            spans.push(Span::styled("▏  ", Style::new().fg(theme::GOLD)));
+            hint(&mut spans, "⏎", "keep");
+            hint(&mut spans, "esc", "clear");
+        }
+        Mode::Confirm { pid, name } => {
+            spans.push(Span::styled(
+                format!("kill {pid} {name}?  "),
+                Style::new().fg(theme::LOVE).add_modifier(Modifier::BOLD),
+            ));
+            hint(&mut spans, "y", "yes");
+            hint(&mut spans, "any key", "no");
+        }
+        Mode::Browse => {
+            for (k, l) in KEYS {
+                hint(&mut spans, k, l);
+            }
+            if let Some(notice) = &app.notice {
+                spans.push(Span::styled(notice.clone(), Style::new().fg(theme::GOLD)));
+            }
+        }
     }
     frame.render_widget(Line::from(spans), row);
 }

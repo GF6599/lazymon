@@ -4,13 +4,25 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::sample::{HISTORY, History, Reading};
-use crate::tree::{self, Row};
+use crate::sample::{HISTORY, History, Process, Reading};
+use crate::tree::{self, Row, View};
 
 /// How often the monitor takes a sample and redraws.
 pub const TICK: Duration = Duration::from_millis(500);
 /// How far Page Up and Page Down move the selection.
 const PAGE: isize = 10;
+
+/// What the keys do now.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// Keys move the selection and change the view.
+    #[default]
+    Browse,
+    /// Keys type the filter.
+    Filter,
+    /// `y` ends the process, any other key keeps it.
+    Confirm { pid: u32, name: String },
+}
 
 #[derive(Debug)]
 pub struct App {
@@ -19,12 +31,20 @@ pub struct App {
     pub cpu_name: String,
     pub should_quit: bool,
     pub history: History,
-    /// The processes of the last reading, in tree order.
+    /// The processes of the last reading, so a change of view needs no new reading.
+    processes: Vec<Process>,
+    pub view: View,
+    /// The processes as the view shows them.
     pub rows: Vec<Row>,
     /// The index of the selected row.
     pub selected: usize,
     /// The first row the proc panel shows. The panel keeps the selection in view.
     pub proc_offset: usize,
+    pub mode: Mode,
+    /// A pid the reader confirmed to end. The loop sends the signal and clears it.
+    pub kill: Option<u32>,
+    /// A message for the key row, such as the result of a kill. The next key clears it.
+    pub notice: Option<String>,
     /// Seconds since boot, from the last reading.
     pub uptime: Option<u64>,
     /// The 1, 5 and 15 minute load averages, from the last reading.
@@ -38,9 +58,14 @@ impl App {
             cpu_name: String::new(),
             should_quit: false,
             history: History::new(HISTORY),
+            processes: Vec::new(),
+            view: View::default(),
             rows: Vec::new(),
             selected: 0,
             proc_offset: 0,
+            mode: Mode::default(),
+            kill: None,
+            notice: None,
             uptime: None,
             load: None,
         }
@@ -48,14 +73,20 @@ impl App {
 
     pub fn apply(&mut self, reading: Reading) {
         self.history.push(reading.sample);
+        self.processes = reading.processes;
+        self.uptime = reading.uptime;
+        self.load = reading.load;
+        self.rebuild();
+    }
+
+    /// Orders the rows again and keeps the selection on its process while it is listed.
+    fn rebuild(&mut self) {
         let pid = self.rows.get(self.selected).map(|row| row.process.pid);
-        self.rows = tree::rows(&reading.processes);
+        self.rows = tree::rows(&self.processes, &self.view);
         self.selected = pid
             .and_then(|pid| self.rows.iter().position(|row| row.process.pid == pid))
             .unwrap_or(self.selected)
             .min(self.rows.len().saturating_sub(1));
-        self.uptime = reading.uptime;
-        self.load = reading.load;
     }
 
     fn move_by(&mut self, rows: isize) {
@@ -64,17 +95,78 @@ impl App {
     }
 
     pub fn on_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Char('q') => self.should_quit = true,
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.should_quit = true;
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            self.should_quit = true;
+            return;
+        }
+        match self.mode.clone() {
+            Mode::Filter => self.on_filter_key(key.code),
+            Mode::Confirm { pid, .. } => {
+                if key.code == KeyCode::Char('y') {
+                    self.kill = Some(pid);
+                }
+                self.mode = Mode::Browse;
             }
+            Mode::Browse => self.on_browse_key(key.code),
+        }
+    }
+
+    fn on_filter_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char(c) => self.view.filter.push(c),
+            KeyCode::Backspace => {
+                self.view.filter.pop();
+            }
+            KeyCode::Enter => self.mode = Mode::Browse,
+            KeyCode::Esc => {
+                self.view.filter.clear();
+                self.mode = Mode::Browse;
+            }
+            _ => return,
+        }
+        self.rebuild();
+    }
+
+    fn on_browse_key(&mut self, code: KeyCode) {
+        self.notice = None;
+        match code {
+            KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Down => self.move_by(1),
             KeyCode::Up => self.move_by(-1),
             KeyCode::PageDown => self.move_by(PAGE),
             KeyCode::PageUp => self.move_by(-PAGE),
             KeyCode::Home => self.selected = 0,
             KeyCode::End => self.selected = self.rows.len().saturating_sub(1),
+            KeyCode::Char('/') => self.mode = Mode::Filter,
+            KeyCode::Esc => {
+                self.view.filter.clear();
+                self.rebuild();
+            }
+            KeyCode::Char('s') => {
+                self.view.sort = self.view.sort.next();
+                self.rebuild();
+            }
+            KeyCode::Char('t') => {
+                self.view.flat = !self.view.flat;
+                self.rebuild();
+            }
+            KeyCode::Char('k') => {
+                if let Some(row) = self.rows.get(self.selected) {
+                    self.mode = Mode::Confirm {
+                        pid: row.process.pid,
+                        name: row.process.name.clone(),
+                    };
+                }
+            }
+            KeyCode::Enter => {
+                if let Some(row) = self.rows.get(self.selected) {
+                    let pid = row.process.pid;
+                    if !self.view.toggled.remove(&pid) {
+                        self.view.toggled.insert(pid);
+                    }
+                    self.rebuild();
+                }
+            }
             _ => {}
         }
     }
@@ -122,6 +214,81 @@ pub(crate) mod tests {
             process(2, None, b),
             process(3, None, c),
         ])
+    }
+
+    fn press_char(app: &mut App, c: char) {
+        press(app, KeyCode::Char(c), KeyModifiers::NONE);
+    }
+
+    #[test]
+    fn a_slash_types_a_filter_that_takes_every_key_until_enter() {
+        let mut app = App::new("host".into());
+        app.apply(three_roots(30.0, 20.0, 10.0));
+        press_char(&mut app, '/');
+        press_char(&mut app, 'q');
+        assert!(!app.should_quit);
+        press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);
+        press_char(&mut app, 'p');
+        press_char(&mut app, '2');
+        assert_eq!(app.view.filter, "p2");
+        assert_eq!(app.rows.len(), 1);
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(app.mode, Mode::Browse);
+        assert_eq!(app.view.filter, "p2");
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.view.filter, "");
+        assert_eq!(app.rows.len(), 3);
+    }
+
+    #[test]
+    fn s_moves_to_the_next_sort_and_t_switches_tree_and_list() {
+        let mut app = App::new("host".into());
+        press_char(&mut app, 's');
+        assert_eq!(app.view.sort, crate::tree::Sort::Memory);
+        press_char(&mut app, 't');
+        assert!(app.view.flat);
+    }
+
+    #[test]
+    fn k_asks_and_y_ends_the_selected_process() {
+        let mut app = App::new("host".into());
+        app.apply(three_roots(30.0, 20.0, 10.0));
+        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        press_char(&mut app, 'k');
+        assert_eq!(
+            app.mode,
+            Mode::Confirm {
+                pid: 2,
+                name: "p2".into()
+            }
+        );
+        press_char(&mut app, 'y');
+        assert_eq!(app.kill, Some(2));
+        assert_eq!(app.mode, Mode::Browse);
+    }
+
+    #[test]
+    fn any_other_key_than_y_keeps_the_process() {
+        let mut app = App::new("host".into());
+        app.apply(three_roots(30.0, 20.0, 10.0));
+        press_char(&mut app, 'k');
+        press_char(&mut app, 'n');
+        assert_eq!(app.kill, None);
+        assert_eq!(app.mode, Mode::Browse);
+    }
+
+    #[test]
+    fn enter_opens_and_shuts_the_fold_of_the_selected_process() {
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![
+            process(1, None, 0.0),
+            process(2, Some(1), 0.0),
+        ]));
+        assert_eq!(app.rows.len(), 1);
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(app.rows.len(), 2);
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(app.rows.len(), 1);
     }
 
     #[test]

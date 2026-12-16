@@ -59,7 +59,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         ),
         app,
     );
-    chrome::keys(frame, area);
+    chrome::keys(frame, area, app);
 }
 
 #[cfg(test)]
@@ -115,6 +115,50 @@ pub(crate) mod tests {
         let top = row(&render(&mut app, 120, 24), 0);
         assert!(top.contains("up 1d 2h 3m"), "{top}");
         assert!(top.contains("load 1.00 2.50 3.25"), "{top}");
+    }
+
+    fn key(app: &mut App, code: crossterm::event::KeyCode) {
+        app.on_key(crossterm::event::KeyEvent::new(
+            code,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+    }
+
+    fn with_processes() -> App {
+        use crate::app::tests::{process, reading_of};
+        let mut app = App::new("test-host".into());
+        app.apply(reading_of(vec![
+            process(1, None, 5.0),
+            process(2, None, 1.0),
+        ]));
+        app
+    }
+
+    #[test]
+    fn the_bottom_row_asks_before_a_kill() {
+        let mut app = with_processes();
+        key(&mut app, crossterm::event::KeyCode::Char('k'));
+        let bottom = row(&render(&mut app, 120, 24), 23);
+        assert!(bottom.contains("kill 1 p1?"), "{bottom}");
+        assert!(bottom.contains("y yes"), "{bottom}");
+    }
+
+    #[test]
+    fn the_bottom_row_shows_the_filter_as_it_is_typed() {
+        let mut app = with_processes();
+        key(&mut app, crossterm::event::KeyCode::Char('/'));
+        key(&mut app, crossterm::event::KeyCode::Char('p'));
+        key(&mut app, crossterm::event::KeyCode::Char('2'));
+        let bottom = row(&render(&mut app, 120, 24), 23);
+        assert!(bottom.contains("/p2"), "{bottom}");
+    }
+
+    #[test]
+    fn the_bottom_row_shows_a_notice_after_the_keys() {
+        let mut app = with_processes();
+        app.notice = Some("sent TERM to 1".into());
+        let bottom = row(&render(&mut app, 160, 24), 23);
+        assert!(bottom.contains("sent TERM to 1"), "{bottom}");
     }
 
     #[test]

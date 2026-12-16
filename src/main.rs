@@ -4,6 +4,7 @@
 //! main ─► run() ─► loop { draw → wait for a key or the next sample → apply }
 //!              ├── app    State: the samples, the selection, the focus
 //!              ├── sample Reads the machine and keeps the history
+//!              ├── signal Ends a process the reader chose
 //!              ├── ui     State → ratatui frame
 //!              ├── tree   Processes in parent order
 //!              └── theme  The Rose Pine palette
@@ -11,6 +12,7 @@
 
 mod app;
 mod sample;
+mod signal;
 mod theme;
 mod tree;
 mod ui;
@@ -54,6 +56,12 @@ fn run() -> std::io::Result<()> {
                 && key.kind == KeyEventKind::Press
             {
                 app.on_key(key);
+                if let Some(pid) = app.kill.take() {
+                    app.notice = Some(match signal::terminate(pid) {
+                        Ok(()) => format!("sent TERM to {pid}"),
+                        Err(e) => format!("kill {pid}: {e}"),
+                    });
+                }
             }
             if app.should_quit {
                 return Ok(());
