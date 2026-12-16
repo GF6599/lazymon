@@ -14,13 +14,14 @@ const FLOOR: f32 = 1024.0;
 /// The width of a rate such as `write 3.0M/s`, before its sparkline.
 const RATE: u16 = 14;
 
-pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
+/// Draws the pane and returns where its graph is.
+pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
     let inner = pane(buf, area, app, Pane::Disk, &app.disk_name);
-    let Some(last) = app.history.iter().last() else {
-        return;
+    let Some(last) = app.sample(Pane::Disk) else {
+        return Rect::default();
     };
     if inner.height < 4 || inner.width < RATE + 2 {
-        return;
+        return Rect::default();
     }
     let percent = if last.disk_total == 0 {
         0.0
@@ -66,6 +67,9 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
     if graph_top < inner.bottom() {
         let graph = Rect::new(inner.x, graph_top, inner.width, inner.bottom() - graph_top);
         braille(buf, graph, &write, top, &[theme::ROSE]);
+        graph
+    } else {
+        Rect::default()
     }
 }
 

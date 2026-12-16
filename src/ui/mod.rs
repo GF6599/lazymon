@@ -21,9 +21,10 @@ use ratatui::widgets::Block;
 
 use crate::app::{App, Pane};
 use crate::theme;
+use crate::ui::widgets::{BRAILLE, SAMPLES};
 
-/// How a panel that only reads the state draws itself.
-type Draw = fn(&mut Buffer, Rect, &App);
+/// How a graph pane draws itself. It returns where its graph is.
+type Draw = fn(&mut Buffer, Rect, &App) -> Rect;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
@@ -38,19 +39,34 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         app.focus = Pane::Proc;
     }
     let buf = frame.buffer_mut();
-    let readers: [(Pane, Draw); 6] = [
+    let graphs: [(Pane, Draw); 5] = [
         (Pane::Cpu, cpu::draw),
         (Pane::Mem, mem::draw),
         (Pane::Net, net::draw),
         (Pane::Disk, disk::draw),
         (Pane::Gpu, gpu::draw),
-        (Pane::Detail, detail::draw),
     ];
-    for (pane, draw) in readers {
+    for (pane, draw) in graphs {
         let area = app.drawn(pane);
-        if !area.is_empty() {
-            draw(buf, area, app);
+        if area.is_empty() {
+            continue;
         }
+        let graph = draw(buf, area, app);
+        if pane == app.focus {
+            app.reach = usize::from(graph.width * SAMPLES).saturating_sub(1);
+            // The moment of a wide graph can lie before the start of a narrow one.
+            if app.back.is_some_and(|back| back > app.reach) {
+                app.back = (app.reach > 0).then_some(app.reach);
+                draw(buf, area, app);
+            }
+            if let Some(back) = app.back {
+                moment(buf, graph, back);
+            }
+        }
+    }
+    let detail = app.drawn(Pane::Detail);
+    if !detail.is_empty() {
+        detail::draw(buf, detail, app);
     }
     let list = app.drawn(Pane::Proc);
     if !list.is_empty() {
@@ -59,6 +75,23 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     chrome::keys(frame, area, app);
     if app.mode == crate::app::Mode::Help {
         keys::draw(frame.buffer_mut(), area);
+    }
+}
+
+/// Marks the cell that holds the sample `back` before the newest one, from the top of the graph
+/// to its bottom.
+fn moment(buf: &mut Buffer, graph: Rect, back: usize) {
+    let cells = u16::try_from(back).unwrap_or(u16::MAX) / SAMPLES;
+    let x = graph.right().saturating_sub(1 + cells).max(graph.x);
+    for y in graph.y..graph.bottom() {
+        let cell = &mut buf[(x, y)];
+        // The bars of some graphs are gold too, so the line needs a ground of its own.
+        cell.set_bg(theme::HL_HIGH);
+        if cell.symbol() == " " {
+            cell.set_symbol("│").set_fg(theme::MARKER);
+        } else if cell.symbol().chars().all(|c| c >= BRAILLE) {
+            cell.set_fg(theme::MARKER);
+        }
     }
 }
 
@@ -193,6 +226,70 @@ pub(crate) mod tests {
             bottom.contains("x hide") && !bottom.contains("fold"),
             "{bottom}"
         );
+    }
+
+    fn with_history(samples: u8) -> App {
+        let mut app = App::new("test-host".into());
+        for cpu in 1..=samples {
+            let mut next = reading(None, None);
+            next.sample.cpu = f32::from(cpu);
+            next.sample.cores = vec![f32::from(cpu)];
+            app.apply(next);
+        }
+        app
+    }
+
+    #[test]
+    fn a_graph_read_back_shows_the_figures_and_the_line_of_that_moment() {
+        use crossterm::event::KeyCode;
+        let mut app = with_history(90);
+        key(&mut app, KeyCode::Char('1'));
+        render(&mut app, 160, 50);
+        key(&mut app, KeyCode::Char('b'));
+        let screen = render(&mut app, 160, 50);
+        let title = row(&screen, 1);
+        assert!(title.contains(" 10s ago · "), "{title}");
+        assert!(title.contains("70.0%"), "{title}");
+        let cores: String = (2..14).map(|y| row(&screen, y)).collect();
+        assert!(cores.contains("70%"), "{cores}");
+        // The graph ends at column 113, and 20 samples take 10 cells.
+        assert_eq!(screen[(103, 2)].symbol(), "│");
+        assert_eq!(screen[(103, 2)].fg, theme::MARKER);
+        assert_ne!(screen[(104, 2)].symbol(), "│");
+        assert!(row(&screen, 49).contains("h l time"));
+    }
+
+    #[test]
+    fn a_moment_before_the_start_of_a_narrow_graph_moves_to_its_start() {
+        use crossterm::event::KeyCode;
+        let mut app = with_history(200);
+        key(&mut app, KeyCode::Char('1'));
+        render(&mut app, 160, 50);
+        for _ in 0..9 {
+            key(&mut app, KeyCode::Char('b'));
+        }
+        key(&mut app, KeyCode::Char('2'));
+        let title = row(&render(&mut app, 160, 50), 14);
+        // 38 cells of two samples are 38 seconds.
+        assert!(title.contains("37s ago"), "{title}");
+    }
+
+    #[test]
+    fn the_moment_stands_out_on_the_gold_bars_of_net() {
+        use crossterm::event::KeyCode;
+        let mut app = with_history(60);
+        key(&mut app, KeyCode::Char('3'));
+        render(&mut app, 160, 50);
+        key(&mut app, KeyCode::Char('h'));
+        let screen = render(&mut app, 160, 50);
+        assert!(
+            row(&screen, 14).contains("─ 1s ago ─"),
+            "{}",
+            row(&screen, 14)
+        );
+        // The pane ends at column 79, and two samples take one cell.
+        assert_eq!(screen[(77, 19)].bg, theme::HL_HIGH);
+        assert_eq!(screen[(76, 19)].bg, theme::SURFACE);
     }
 
     #[test]

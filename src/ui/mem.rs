@@ -14,11 +14,14 @@ pub const GRAPH: &[Color] = &[theme::PINE, theme::FOAM];
 const LABEL: u16 = 6;
 const VALUE: u16 = 7;
 
-pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
-    let last = app.history.iter().last();
+/// Draws the pane and returns where its graph is.
+pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
+    let last = app.sample(Pane::Mem);
     let note = last.map_or_else(String::new, |s| bytes(s.mem_total));
     let inner = pane(buf, area, app, Pane::Mem, &note);
-    let Some(last) = last else { return };
+    let Some(last) = last else {
+        return Rect::default();
+    };
     let share = |part: u64, whole: u64| {
         if whole == 0 {
             0.0
@@ -57,6 +60,9 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
             .map(|s| share(s.mem_used, s.mem_total))
             .collect();
         braille(buf, graph, &series, 100.0, GRAPH);
+        graph
+    } else {
+        Rect::default()
     }
 }
 

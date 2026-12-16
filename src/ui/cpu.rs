@@ -32,11 +32,14 @@ pub fn level(percent: f32) -> Color {
     }
 }
 
-pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
-    let last = app.history.iter().last();
+/// Draws the pane and returns where its graph is.
+pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
+    let last = app.sample(Pane::Cpu);
     let note = last.map_or_else(String::new, |s| format!("{} · {:.1}%", app.cpu_name, s.cpu));
     let inner = pane(buf, area, app, Pane::Cpu, &note);
-    let Some(last) = last else { return };
+    let Some(last) = last else {
+        return Rect::default();
+    };
     let cores = u16::try_from(last.cores.len()).unwrap_or(u16::MAX);
     let per_column = cores.div_ceil(CORE_COLUMNS);
     let narrow = area.width < NARROW;
@@ -97,6 +100,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
             Style::new().fg(level(*usage)),
         );
     }
+    graph
 }
 
 #[cfg(test)]
