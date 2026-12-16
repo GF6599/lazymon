@@ -125,13 +125,20 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
         }
 
         if wide {
-            let user = clip(&process.user, usize::from(USER - 1));
+            let user = clip(or_dash(&process.user), usize::from(USER - 1));
             buf.set_string(user_x, y, user, Style::new().fg(theme::MUTED));
         }
         buf.set_string(
             mem_x,
             y,
-            format!("{:>6}", bytes(process.memory)),
+            format!(
+                "{:>6}",
+                if process.memory == 0 {
+                    "-".to_owned()
+                } else {
+                    bytes(process.memory)
+                }
+            ),
             Style::new().fg(theme::FOAM),
         );
         let colour = level(process.cpu);
@@ -151,6 +158,11 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
             );
         }
     }
+}
+
+/// The system hides the user and the memory of another user's process, and a dash says so.
+fn or_dash(text: &str) -> &str {
+    if text.is_empty() { "-" } else { text }
 }
 
 /// Cuts `text` to `width` characters, ending in `…` when it was longer.
@@ -256,6 +268,18 @@ mod tests {
         ]));
         let line = row(&drawn(&mut app, 120, 10), 2);
         assert!(line.contains("p1] +2"), "{line}");
+    }
+
+    #[test]
+    fn a_figure_the_system_hides_reads_as_a_dash() {
+        let mut hidden = process(1, None, 0.0);
+        hidden.user = String::new();
+        hidden.memory = 0;
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![hidden]));
+        let line = row(&drawn(&mut app, 120, 10), 2);
+        let figures: Vec<&str> = line.split_whitespace().collect();
+        assert!(figures.ends_with(&["-", "-", "0.0", "│"]), "{line}");
     }
 
     #[test]
