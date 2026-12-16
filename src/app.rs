@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use ratatui::layout::{Position, Rect};
 
 use crate::sample::{Detail, HISTORY, History, Process, Reading};
-use crate::tree::{self, Load, Row, View};
+use crate::tree::{self, Key, Load, Row, View};
 
 /// How often the monitor takes a sample and redraws.
 pub const TICK: Duration = Duration::from_millis(500);
@@ -138,10 +138,10 @@ pub struct App {
     pub rows: Vec<Row>,
     /// The index of the selected row.
     pub selected: usize,
-    /// The process the reader moved the selection to. The selection follows it when the order
+    /// The row the reader moved the selection to. The selection follows it when the order
     /// changes. Before the first move, and after Home, it is `None` and the top row stays
     /// selected, so the busiest process stays in view.
-    followed: Option<u32>,
+    followed: Option<Key>,
     /// The first row the proc panel shows. The panel keeps the selection in view.
     pub proc_offset: usize,
     pub mode: Mode,
@@ -168,7 +168,8 @@ impl App {
     pub fn selection(&self) -> Option<(u32, u64)> {
         self.rows
             .get(self.selected)
-            .map(|row| (row.process.pid, row.process.start))
+            .and_then(|row| row.process.as_ref())
+            .map(|process| (process.pid, process.start))
     }
 
     /// The detail, when it was read for the selected row.
@@ -274,25 +275,49 @@ impl App {
     /// Orders the rows again and keeps the selection on its process while it is listed.
     fn rebuild(&mut self) {
         self.rows = tree::rows(&self.processes, &self.steady(), &self.view);
-        let Some(pid) = self.followed else {
+        let Some(key) = &self.followed else {
             self.selected = 0;
             return;
         };
-        if let Some(index) = self.rows.iter().position(|row| row.process.pid == pid) {
+        if let Some(index) = self.rows.iter().position(|row| row.key == *key) {
             self.selected = index;
             return;
         }
-        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+        let running = self
+            .processes
+            .iter()
+            .find(|p| Key::Process(p.pid) == *key)
+            .map(|p| (p.pid, p.start));
+        // A process inside a fold or a `more` line selects the smallest row that holds it, and
+        // gets the selection back when it has a row again.
+        let holder = running.and_then(|process| {
+            let holds = |(_, row): &(usize, &Row)| row.members.contains(&process);
+            let rows = self.rows.iter().enumerate().filter(holds);
+            rows.min_by_key(|(_, row)| row.members.len())
+        });
+        self.selected = holder.map_or_else(
+            || self.selected.min(self.rows.len().saturating_sub(1)),
+            |(index, _)| index,
+        );
         // A process that a filter hides still runs, so the selection goes back to it when the
-        // filter clears. A process that ended hands the selection to the row in its place.
-        if !self.processes.iter().any(|p| p.pid == pid) {
-            self.followed = self.rows.get(self.selected).map(|row| row.process.pid);
+        // filter clears. A row that is gone hands the selection to the row in its place.
+        if running.is_none() {
+            self.followed = self.rows.get(self.selected).map(|row| row.key.clone());
         }
     }
 
     fn select(&mut self, index: usize) {
         self.selected = index.min(self.rows.len().saturating_sub(1));
-        self.followed = self.rows.get(self.selected).map(|row| row.process.pid);
+        self.followed = self.rows.get(self.selected).map(|row| row.key.clone());
+    }
+
+    /// How many processes the rows stand for: the matches of a filter, or all of them.
+    pub fn listed(&self) -> usize {
+        if self.view.filter.is_empty() {
+            self.processes.len()
+        } else {
+            self.rows.len()
+        }
     }
 
     fn move_by(&mut self, rows: isize) {
@@ -407,19 +432,22 @@ impl App {
                 self.rebuild();
             }
             KeyCode::Char('k') => {
-                if let Some(row) = self.rows.get(self.selected) {
+                let row = self.rows.get(self.selected);
+                if let Some(process) = row.and_then(|row| row.process.as_ref()) {
                     self.mode = Mode::Confirm {
-                        pid: row.process.pid,
-                        start: row.process.start,
-                        name: row.process.name.clone(),
+                        pid: process.pid,
+                        start: process.start,
+                        name: process.name.clone(),
                     };
+                } else {
+                    self.notice = Some("this row is not one process".into());
                 }
             }
             KeyCode::Enter => {
                 if let Some(row) = self.rows.get(self.selected) {
-                    let pid = row.process.pid;
-                    if !self.view.toggled.remove(&pid) {
-                        self.view.toggled.insert(pid);
+                    let key = row.key.clone();
+                    if !self.view.toggled.remove(&key) {
+                        self.view.toggled.insert(key);
                     }
                     self.rebuild();
                 }
@@ -465,7 +493,7 @@ pub(crate) mod tests {
     }
 
     fn selected_pid(app: &App) -> u32 {
-        app.rows[app.selected].process.pid
+        app.selection().map_or(0, |(pid, _)| pid)
     }
 
     fn three_roots(a: f32, b: f32, c: f32) -> Reading {
@@ -745,13 +773,51 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_process_that_goes_quiet_leaves_the_selection_on_the_line_that_holds_it() {
+        let group = |cpu: f32| {
+            reading_of(vec![
+                process(1, None, 5.0),
+                process(2, Some(1), 9.0),
+                process(3, Some(1), cpu),
+                process(4, Some(1), 0.0),
+            ])
+        };
+        let mut app = App::new("host".into());
+        app.apply(group(3.0));
+        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(selected_pid(&app), 3);
+        for _ in 0..RANK {
+            app.apply(group(0.0));
+        }
+        assert_eq!(app.rows[app.selected].name, "+2 more");
+        app.apply(group(30.0));
+        assert_eq!(selected_pid(&app), 3);
+    }
+
+    #[test]
+    fn k_never_asks_to_end_a_row_of_several_processes() {
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![
+            process(1, None, 5.0),
+            process(2, None, 0.0),
+            process(3, None, 0.0),
+        ]));
+        press(&mut app, KeyCode::End, KeyModifiers::NONE);
+        assert_eq!(app.rows[app.selected].name, "+2 more");
+        press_char(&mut app, 'k');
+        assert_eq!(app.mode, Mode::Browse);
+        assert!(app.notice.is_some());
+    }
+
+    #[test]
     fn one_busy_tick_does_not_move_a_process_to_the_top() {
         let mut app = App::new("host".into());
         hold(&mut app, 30.0, 20.0, 10.0);
         app.apply(three_roots(30.0, 20.0, 90.0));
-        assert_eq!(app.rows[0].process.pid, 1);
+        assert_eq!(app.rows[0].key, Key::Process(1));
         hold(&mut app, 30.0, 20.0, 90.0);
-        assert_eq!(app.rows[0].process.pid, 3);
+        assert_eq!(app.rows[0].key, Key::Process(3));
     }
 
     fn mouse(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {
