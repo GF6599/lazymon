@@ -14,6 +14,14 @@ use sysinfo::{
 /// system, which stays nearly empty, so the disk panel follows this one where it exists.
 const DATA_VOLUME: &str = "/System/Volumes/Data";
 
+/// The parent of a process that sysinfo gives none. On Linux that is a child of the kernel, such
+/// as `systemd`. On macOS the system hides the parent, and `ps` gives it later.
+const KERNEL: Option<u32> = if cfg!(target_os = "linux") {
+    Some(0)
+} else {
+    None
+};
+
 /// How many samples the history keeps. A graph draws one sample per braille dot column, two per
 /// cell, so this covers a graph 512 cells wide, about 4 minutes at the 500 ms tick.
 pub const HISTORY: usize = 1024;
@@ -135,8 +143,12 @@ pub fn printable(text: &str) -> String {
         .collect()
 }
 
-/// The threads of `pid`. sysinfo counts threads on Linux only, so this asks `ps`.
+/// The threads of `pid`. Linux lists them in a folder. macOS shows them through `ps` only.
 fn threads(pid: u32) -> Option<u32> {
+    if cfg!(target_os = "linux") {
+        let threads = std::fs::read_dir(format!("/proc/{pid}/task")).ok()?;
+        return u32::try_from(threads.count()).ok();
+    }
     let output = Command::new("/bin/ps")
         .args(["-M", "-o", "pid=", "-p", &pid.to_string()])
         .output()
@@ -152,6 +164,12 @@ fn parse_threads(text: &str, pid: u32) -> Option<u32> {
         .filter(|line| line.split_whitespace().last() == Some(pid.as_str()))
         .count();
     u32::try_from(count).ok().filter(|n| *n > 0)
+}
+
+/// The base of every process refresh. On Linux sysinfo lists each thread as a process unless told
+/// not to, and its CPU would count twice.
+fn no_threads() -> ProcessRefreshKind {
+    ProcessRefreshKind::nothing().without_tasks()
 }
 
 /// Bytes counted over `elapsed` as bytes per second.
@@ -173,7 +191,9 @@ impl Sampler {
             .cpus()
             .first()
             .map(|cpu| cpu.brand().trim().to_owned())
-            .unwrap_or_default();
+            // An ARM machine on Linux can give no name, such as a virtual one.
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| std::env::consts::ARCH.to_owned());
         let disks = Disks::new_with_refreshed_list_specifics(
             DiskRefreshKind::nothing().with_storage().with_io_usage(),
         )?;
@@ -213,7 +233,7 @@ impl Sampler {
         self.system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[pid]),
             true,
-            ProcessRefreshKind::nothing(),
+            no_threads(),
         );
         self.system
             .process(pid)
@@ -226,7 +246,7 @@ impl Sampler {
         self.system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[id]),
             true,
-            ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet),
+            no_threads().with_cmd(UpdateKind::OnlyIfNotSet),
         );
         let process = self
             .system
@@ -290,7 +310,7 @@ impl Sampler {
         system.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::nothing()
+            no_threads()
                 .with_cpu()
                 .with_memory()
                 .with_user(UpdateKind::OnlyIfNotSet)
@@ -302,7 +322,7 @@ impl Sampler {
             .map(|p| {
                 let mut process = Process {
                     pid: p.pid().as_u32(),
-                    parent: p.parent().map(|parent| parent.as_u32()),
+                    parent: p.parent().map(|parent| parent.as_u32()).or(KERNEL),
                     name: printable(&p.name().to_string_lossy()),
                     // A user created after start has no name in the list, so it shows its number.
                     user: p.user_id().map_or_else(String::new, |id| {
@@ -409,6 +429,7 @@ mod tests {
 
     #[test]
     fn the_detail_of_this_test_process_has_its_command_and_threads() {
+        let _second = parked_thread();
         let mut sampler = Sampler::new().unwrap();
         let me = sampler
             .read()
@@ -419,14 +440,7 @@ mod tests {
         let detail = sampler.detail(me.pid, me.start).expect("a detail");
         assert!(detail.command.contains("lazytop"), "{}", detail.command);
         assert!(!detail.state.is_empty());
-        #[cfg(target_os = "macos")]
-        {
-            let threads_visible = Command::new("/bin/ps")
-                .args(["-M", "-p", &me.pid.to_string()])
-                .output()
-                .is_ok_and(|output| output.status.success() && !output.stdout.is_empty());
-            assert_eq!(detail.threads.is_some_and(|n| n >= 1), threads_visible);
-        }
+        assert!(detail.threads.unwrap() >= 2);
         assert!(sampler.detail(me.pid, me.start + 1).is_none());
     }
 
@@ -458,29 +472,52 @@ mod tests {
         assert_eq!(parse_threads("", 1), None);
     }
 
+    /// A thread that lives until the test drops the sender.
+    fn parked_thread() -> std::sync::mpsc::Sender<()> {
+        let (sender, receiver) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || receiver.recv());
+        sender
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_reading_lists_no_thread_as_a_process() {
+        let _second = parked_thread();
+        let threads: Vec<u32> = std::fs::read_dir("/proc/self/task")
+            .unwrap()
+            .filter_map(|entry| entry.unwrap().file_name().to_str()?.parse().ok())
+            .filter(|thread| *thread != std::process::id())
+            .collect();
+        assert!(!threads.is_empty());
+        let reading = read_after_one_interval();
+        let listed = |pid: &u32| reading.processes.iter().any(|p| p.pid == *pid);
+        assert!(listed(&std::process::id()));
+        assert!(!threads.iter().any(listed), "{threads:?}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_first_process_is_a_child_of_the_kernel() {
+        let reading = read_after_one_interval();
+        let first = reading.processes.iter().find(|p| p.pid == 1).unwrap();
+        assert_eq!(first.parent, Some(0));
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn a_reading_has_the_user_and_the_memory_of_launchd() {
         let reading = read_after_one_interval();
         let launchd = reading.processes.iter().find(|p| p.pid == 1).unwrap();
-        let ps = Command::new("/bin/ps")
-            .args(["-p", "1", "-o", "user="])
-            .output();
-        if launchd.start != 0
-            || ps.is_ok_and(|output| output.status.success() && !output.stdout.is_empty())
-        {
-            assert_eq!(launchd.user, "root");
-            assert!(launchd.memory > 0);
-            assert_eq!(launchd.path, "/sbin/launchd");
-        } else {
-            assert!(launchd.user.is_empty());
-            assert_eq!(launchd.memory, 0);
-        }
+        assert_eq!(launchd.user, "root");
+        assert!(launchd.memory > 0);
+        assert_eq!(launchd.path, "/sbin/launchd");
         let me = reading
             .processes
             .iter()
             .find(|p| p.pid == std::process::id());
         assert!(me.unwrap().path.contains("/lazytop"));
+        let roots = reading.processes.iter().filter(|p| p.parent.is_none());
+        assert!(roots.count() < 10, "hidden processes have a parent too");
     }
 
     #[test]
@@ -520,6 +557,8 @@ mod tests {
             .unwrap();
         assert!(sampler.is_running(me.pid, me.start));
         assert!(!sampler.is_running(me.pid, me.start + 1));
+        // The system hides the start of launchd, so nothing proves which process has its pid.
+        assert!(!sampler.is_running(1, 0));
     }
 
     #[test]
@@ -530,14 +569,8 @@ mod tests {
     #[test]
     fn a_reading_has_the_uptime_and_the_load() {
         let reading = read_after_one_interval();
-        assert_eq!(reading.uptime.is_some(), System::uptime().is_ok());
-        assert_eq!(reading.load.is_some(), System::load_average().is_ok());
-        if let Some(uptime) = reading.uptime {
-            assert!(uptime > 0);
-        }
-        if let Some(load) = reading.load {
-            assert!(load.iter().all(|l| *l >= 0.0));
-        }
+        assert!(reading.uptime.unwrap() > 0);
+        assert!(reading.load.unwrap().iter().all(|l| *l >= 0.0));
     }
 
     fn sample(cpu: f32) -> Sample {

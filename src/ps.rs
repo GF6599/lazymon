@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 
 use crate::sample::{Process, printable};
 
+/// Whether the system hides processes from sysinfo. Linux shows them all, so `ps` never runs there.
+const HIDES: bool = cfg!(target_os = "macos");
+
 /// The time between two runs of `ps`.
 const EVERY: Duration = Duration::from_secs(2);
 
@@ -44,7 +47,7 @@ pub struct Reader {
 impl Reader {
     /// Waits for one run, so the first screen already has the parent of every process.
     pub fn new() -> Self {
-        Self::with(run())
+        Self::with(if HIDES { run() } else { None })
     }
 
     fn with(last: Option<Snapshot>) -> Self {
@@ -62,7 +65,7 @@ impl Reader {
             self.take(job.join().ok().flatten());
         }
         let now = Instant::now();
-        if self.job.is_none() && now >= self.due {
+        if HIDES && self.job.is_none() && now >= self.due {
             self.due = now + EVERY;
             self.job = std::thread::Builder::new().spawn(run).ok();
         }
