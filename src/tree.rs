@@ -217,6 +217,7 @@ mod tests {
             name: format!("p{pid}"),
             user: "dev".into(),
             cpu,
+            gpu: Some(0.0),
             memory: 1,
             start: 0,
         }
