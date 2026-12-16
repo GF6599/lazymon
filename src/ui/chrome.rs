@@ -80,7 +80,7 @@ pub fn top(frame: &mut Frame, area: Rect, app: &App) {
     let theme = app.theme;
     let row = Rect { height: 1, ..area };
     let mut marks = vec![
-        Segment::new("{lazytop}", theme.base, theme.iris).bold(),
+        Segment::new("{lazymon}", theme.base, theme.iris).bold(),
         Segment::new(app.host.clone(), theme.text, theme.overlay),
     ];
     if let Some(seconds) = app.uptime {

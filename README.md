@@ -1,8 +1,8 @@
-# 📊 lazytop
+# 📊 lazymon
 
 A system monitor for the terminal. One screen shows the CPU, memory, network, disk and GPU as graphs over the last minutes, and a process tree under them that you can filter, sort, fold and end a process from. A pane beside the tree shows the selected process in depth.
 
-![lazytop demo](doc/demo.gif)
+![lazymon demo](doc/demo.gif)
 
 ## Install
 
@@ -12,12 +12,12 @@ From a clone, with Rust 1.95 or later:
 cargo install --path . --locked
 ```
 
-lazytop is built and tested on macOS. The GPU panel reads Apple silicon only, and says so on other machines.
+lazymon is built and tested on macOS. The GPU panel reads Apple silicon only, and says so on other machines.
 
 ## Usage
 
 ```sh
-lazytop
+lazymon
 ```
 
 The screen redraws every 500 ms. Each pane has a number in its title, and one pane has the keys: its number sits in a gold bracket. The bottom row names that pane and the keys that act in it, and `?` lists every key. Use `PageDown` and `PageUp` to read help on a short screen. Press `Esc` to close it.
@@ -60,13 +60,13 @@ The arrow keys work as `h` `j` `k` `l`, and `PageUp`, `PageDown`, `Home` and `En
 
 ## Themes
 
-`T` goes through `rose-pine`, which is the default, `catppuccin-mocha`, `tokyo-night`, `gruvbox-dark` and `nord`. lazytop saves the choice in `~/.config/lazytop/config.toml`, or under `$XDG_CONFIG_HOME` when that is set:
+`T` goes through `rose-pine`, which is the default, `catppuccin-mocha`, `tokyo-night`, `gruvbox-dark` and `nord`. lazymon saves the choice in `~/.config/lazymon/config.toml`, or under `$XDG_CONFIG_HOME` when that is set:
 
 ```toml
 theme = "nord"
 ```
 
-A file with an unknown theme or an unknown key stops lazytop at startup with a message that names the problem.
+A file with an unknown theme or an unknown key stops lazymon at startup with a message that names the problem.
 
 ## How it reads the machine
 
@@ -74,14 +74,14 @@ A file with an unknown theme or an unknown key stops lazytop at startup with a m
 - **Tree layout.** Each process sits under its parent. A parent row shows the total of its group, and groups rank by that total over the last 5 seconds, so the heaviest one stays on top and one busy moment moves no row. A process or a group gets a row from 1 % of a core or of the GPU, or from 100 MB when you sort by memory. A group shows its first 5 such children, and one `+N more` line holds the sum of the others. Idle parents that lead to one busy child share its row, such as `login › zsh › btop`. `launchd` has no row, because every process descends from it.
 - **Apps layout.** The same tree under one header per app, named after the outermost `.app` of the program path. It joins the parts that macOS starts separately. The programs of the system share the header `macOS`, and a virtual machine has its own. Web pages of Safari run from a system path, so they count as `macOS`.
 - **List layout.** Each process alone. A filter always shows its matches this way, by name or pid in any case.
-- **Processes of other users.** macOS hides about a quarter of the processes from a normal user, such as `WindowServer`. lazytop reads those through `ps` every 2 seconds, so their CPU moves more slowly than the rest.
+- **Processes of other users.** macOS hides about a quarter of the processes from a normal user, such as `WindowServer`. lazymon reads those through `ps` every 2 seconds, so their CPU moves more slowly than the rest.
 - **Selection.** The top row stays selected until you move. After a move, the selection follows its process when the order or the layout changes. When the process goes quiet, the line that holds it is selected until it is busy again.
-- **Detail pane.** The pane shows the totals of the selected group, then its process alone: its command line, parent, user, run time, CPU time, thread count and state, and graphs of its CPU, memory and GPU over the last 2 minutes. lazytop keeps those 2 minutes for every process, so the graphs show what they have as soon as you select a row. A wide screen puts the pane right of the tree, and a narrow one puts it under the tree when the tree keeps 10 rows. sysinfo gives a thread count on Linux only, so lazytop asks `ps` for the selected process. macOS hides the times and the command of some system processes, such as `launchd`, and the pane shows `-` for them.
+- **Detail pane.** The pane shows the totals of the selected group, then its process alone: its command line, parent, user, run time, CPU time, thread count and state, and graphs of its CPU, memory and GPU over the last 2 minutes. lazymon keeps those 2 minutes for every process, so the graphs show what they have as soon as you select a row. A wide screen puts the pane right of the tree, and a narrow one puts it under the tree when the tree keeps 10 rows. sysinfo gives a thread count on Linux only, so lazymon asks `ps` for the selected process. macOS hides the times and the command of some system processes, such as `launchd`, and the pane shows `-` for them.
 - **Reading back.** A graph pane that you read back shows all its figures as they were at that moment, such as the meters of the cores, and the title says how long ago it was. The pane stays on the moment while new samples arrive, and the moment goes with you to another graph. The process list keeps no past, so a return to it ends the moment.
 - **Disk.** On macOS the panel follows the data volume, where your files live, and not the sealed system volume at `/`.
-- **GPU.** The figures come from the I/O registry through `ioreg`, which needs no root. Apple does not document those keys, so when a macOS release drops them the panel shows `unavailable` and the rest of lazytop works. The `gpu%` of a process comes from the same registry: the GPU time of its queues over the last tick. Work on several queues can overlap, so one process can pass 100. Where the registry lists no GPU clients, the column shows `-`.
-- **Ending a process.** Press `d` on a process row. After you confirm with `y`, lazytop checks the start time of the selected process and asks `/bin/kill` to send SIGTERM to its pid. It refuses the request if the start time is unknown or has changed. The check and signal are separate operations. The system can reuse the pid between them, and the reported start time has one-second precision. Confirming termination of lazytop itself quits the monitor. The bottom row shows a permission refusal.
-- **Names.** A process picks its own name, so lazytop shows each control character in a name as `?`. An escape sequence in a name cannot reach your terminal.
+- **GPU.** The figures come from the I/O registry through `ioreg`, which needs no root. Apple does not document those keys, so when a macOS release drops them the panel shows `unavailable` and the rest of lazymon works. The `gpu%` of a process comes from the same registry: the GPU time of its queues over the last tick. Work on several queues can overlap, so one process can pass 100. Where the registry lists no GPU clients, the column shows `-`.
+- **Ending a process.** Press `d` on a process row. After you confirm with `y`, lazymon checks the start time of the selected process and asks `/bin/kill` to send SIGTERM to its pid. It refuses the request if the start time is unknown or has changed. The check and signal are separate operations. The system can reuse the pid between them, and the reported start time has one-second precision. Confirming termination of lazymon itself quits the monitor. The bottom row shows a permission refusal.
+- **Names.** A process picks its own name, so lazymon shows each control character in a name as `?`. An escape sequence in a name cannot reach your terminal.
 
 The box and braille characters look best in a terminal that draws them itself, such as Ghostty.
 

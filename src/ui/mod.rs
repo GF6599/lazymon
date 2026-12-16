@@ -123,7 +123,7 @@ pub(crate) mod tests {
     fn the_top_row_names_the_tool_and_the_host() {
         let buffer = render(&mut App::new("test-host".into()), 80, 24);
         let top = row(&buffer, 0);
-        assert!(top.contains("{lazytop}"), "{top}");
+        assert!(top.contains("{lazymon}"), "{top}");
         assert!(top.contains("test-host"), "{top}");
     }
 

@@ -291,7 +291,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "lazytop"
+name = "lazymon"
 version = "0.1.0"
 dependencies = [
  "crossterm",

@@ -1,4 +1,4 @@
-//! The config file, `~/.config/lazytop/config.toml`. It holds the theme.
+//! The config file, `~/.config/lazymon/config.toml`. It holds the theme.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ pub fn path() -> Option<PathBuf> {
     folder("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| folder("HOME").map(|home| Path::new(&home).join(".config")))
-        .map(|config| config.join("lazytop").join("config.toml"))
+        .map(|config| config.join("lazymon").join("config.toml"))
 }
 
 /// The theme that the file at `path` names, or the default one when there is no file.
@@ -96,7 +96,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let name = format!(
-                "lazytop-test-{}-{}",
+                "lazymon-test-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             );
@@ -106,7 +106,7 @@ mod tests {
         }
 
         fn config(&self) -> PathBuf {
-            self.0.join("lazytop").join("config.toml")
+            self.0.join("lazymon").join("config.toml")
         }
 
         fn write(&self, text: &str) -> PathBuf {
