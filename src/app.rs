@@ -313,7 +313,8 @@ impl App {
 
     pub fn apply(&mut self, reading: Reading) {
         self.history.push(reading.sample);
-        self.back = self.back.map(|back| back + 1);
+        let oldest = self.history.iter().len() - 1;
+        self.back = self.back.map(|back| (back + 1).min(oldest));
         self.processes = reading.processes;
         let mut lines = HashMap::with_capacity(self.processes.len());
         for p in &self.processes {
@@ -1083,6 +1084,15 @@ pub(crate) mod tests {
         press(&mut app, KeyCode::Char('w'), KeyModifiers::CONTROL);
         press(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
         assert_eq!(app.focus, Pane::Disk);
+    }
+
+    #[test]
+    fn control_w_stays_when_no_pane_lies_beside_the_focused_one() {
+        let mut app = on_a_wide_screen();
+        app.areas[Pane::Detail as usize] = Rect::default();
+        press(&mut app, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        press_char(&mut app, 'l');
+        assert_eq!(app.focus, Pane::Proc);
     }
 
     #[test]
