@@ -10,6 +10,12 @@ default:
 run *args:
     cargo run -- "$@"
 
+# Record doc/demo.gif from demo.tape
+[group('run')]
+demo:
+    cargo build --release
+    vhs demo.tape
+
 # Lint with warnings as errors
 [group('dev')]
 lint:

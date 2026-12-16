@@ -2,6 +2,8 @@
 
 A system monitor for the terminal. One screen shows the CPU, memory, network, disk and GPU as graphs over the last minutes, and a process tree under them that you can filter, sort, fold and end a process from.
 
+![lazytop demo](doc/demo.gif)
+
 ## Install
 
 From a clone, with a Rust toolchain of 1.88 or later, because the code uses the let chains of the 2024 edition:
@@ -48,6 +50,7 @@ The panels use the Rose Pine palette, and the box and braille characters look be
 ```sh
 just check    # lint, tests, cargo-deny and the format check
 just run      # run from the source tree
+just demo     # record doc/demo.gif from demo.tape, with vhs and ttyd
 ```
 
 `just tools` installs the cargo-deny version that the gate uses. The tests read the real machine where they can, such as the cores, the memory and this test process in the process list. The GPU parser reads a recorded `ioreg` sample, because GPU load cannot be held still for a test.
