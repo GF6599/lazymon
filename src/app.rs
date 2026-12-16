@@ -114,13 +114,16 @@ impl App {
             self.selected = 0;
             return;
         };
-        self.selected = self
-            .rows
-            .iter()
-            .position(|row| row.process.pid == pid)
-            .unwrap_or(self.selected)
-            .min(self.rows.len().saturating_sub(1));
-        self.followed = self.rows.get(self.selected).map(|row| row.process.pid);
+        if let Some(index) = self.rows.iter().position(|row| row.process.pid == pid) {
+            self.selected = index;
+            return;
+        }
+        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+        // A process that a filter hides still runs, so the selection goes back to it when the
+        // filter clears. A process that ended hands the selection to the row in its place.
+        if !self.processes.iter().any(|p| p.pid == pid) {
+            self.followed = self.rows.get(self.selected).map(|row| row.process.pid);
+        }
     }
 
     fn select(&mut self, index: usize) {
@@ -396,6 +399,17 @@ pub(crate) mod tests {
         press(&mut app, KeyCode::End, KeyModifiers::NONE);
         app.apply(three_roots(10.0, 20.0, 30.0));
         assert_eq!(selected_pid(&app), 1);
+    }
+
+    #[test]
+    fn a_filter_that_hides_the_selection_gives_it_back_when_cleared() {
+        let mut app = App::new("host".into());
+        app.apply(three_roots(30.0, 20.0, 10.0));
+        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        press_char(&mut app, '/');
+        press_char(&mut app, '3');
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(selected_pid(&app), 2);
     }
 
     #[test]
