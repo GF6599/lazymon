@@ -1,0 +1,99 @@
+version: 2
+
+# `just build` keeps its signed binary in dist/, which `--clean` would delete,
+# so the release builds under the ignored target/ instead.
+dist: target/goreleaser
+
+before:
+  hooks:
+    - rustup default stable
+    - cargo install --locked cargo-zigbuild@0.24.0
+    # The startup check below reads this config, whose theme is no name.
+    - sh -c 'mkdir -p target/startup/lazymon && echo "theme = 0" > target/startup/lazymon/config.toml'
+
+builds:
+  # zig's linker keeps a second load command for a framework that two crates
+  # link, and dyld refuses to start a binary that names one twice. Apple's
+  # linker merges them, so the darwin targets build with plain cargo.
+  - id: darwin
+    builder: rust
+    command: build
+    binary: lazymon
+    flags:
+      - --release
+      - --locked
+    targets:
+      - x86_64-apple-darwin
+      - aarch64-apple-darwin
+    hooks:
+      post:
+        # A binary that dyld refuses aborts before main, so only running it
+        # shows the fault. A loaded binary refuses the theme before it opens the
+        # terminal, which the runner does not have.
+        - sh -c 'XDG_CONFIG_HOME=target/startup "$0" 2>&1 | grep -F "the theme must be one of"' "{{ .Path }}"
+
+  - id: linux
+    builder: rust
+    binary: lazymon
+    flags:
+      - --release
+      - --locked
+    targets:
+      # musl links every Linux binary statically, so one archive runs on any
+      # distribution, whatever its glibc.
+      - x86_64-unknown-linux-musl
+      - aarch64-unknown-linux-musl
+
+archives:
+  - formats:
+      - tar.gz
+    files:
+      - LICENSE
+      - README.md
+
+release:
+  draft: true
+  replace_existing_draft: true
+  github:
+    owner: GF6599
+    name: lazymon
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+homebrew_casks:
+  - name: lazymon
+    skip_upload: true
+    repository:
+      owner: GF6599
+      name: homebrew-tap
+    directory: Casks
+    homepage: https://github.com/GF6599/lazymon
+    description: A terminal system monitor for CPU, memory, processes, network, disk and GPU
+    license: MIT
+    # Homebrew quarantines what a cask downloads, and macOS reports a quarantined
+    # binary that nobody notarized as damaged rather than running it. Notarizing
+    # needs a paid Apple developer account, so the cask clears the attribute.
+    # GoReleaser renders `hooks.post.install` as `postflight`, which Homebrew 6.0
+    # deprecates, so the stanza goes in through `custom_block` instead. GoReleaser
+    # templates the rendered cask one more time. The escape therefore leaves a
+    # literal {{staged_path}} for Homebrew to expand at install time.
+    custom_block: |
+      postflight_steps do
+        on_macos do
+          run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ "{{staged_path}}" }}/lazymon"]
+        end
+      end
+
+changelog:
+  sort: asc
+  # The history is gitmoji, so the filters drop the doc, test, config and CI
+  # commits by their emoji rather than by a conventional-commit prefix.
+  filters:
+    exclude:
+      - "^📝"
+      - "^🧪"
+      - "^✅"
+      - "^🔧"
+      - "^👷"
