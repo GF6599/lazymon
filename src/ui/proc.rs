@@ -5,7 +5,6 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 
 use crate::app::{App, Pane};
-use crate::theme;
 use crate::tree::IDLE;
 use crate::ui::cpu::{NARROW, level};
 use crate::ui::units::bytes;
@@ -25,6 +24,7 @@ const SPARK: usize = 10;
 pub const SPARK_FLOOR: f32 = 25.0;
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
+    let theme = app.theme;
     let view = &app.view;
     let shape = view.shown().label();
     let filter = if view.filter.is_empty() {
@@ -52,7 +52,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
     let cpu_x = gpu_x + GPU;
     let bar_x = cpu_x + CPU;
 
-    let head = Style::new().fg(theme::MUTED).add_modifier(Modifier::BOLD);
+    let head = Style::new().fg(theme.muted).add_modifier(Modifier::BOLD);
     buf.set_string(inner.x, inner.y, format!("{:>6}", "pid"), head);
     buf.set_string(name_x, inner.y, "name", head);
     if wide {
@@ -83,9 +83,9 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
         let on = i == app.selected;
         if row.head {
             let band = Rect::new(inner.x, y, inner.width, 1);
-            buf.set_style(band, Style::new().bg(theme::OVERLAY));
+            buf.set_style(band, Style::new().bg(theme.overlay));
         }
-        let pid_colour = if on { theme::MARKED } else { theme::SUBTLE };
+        let pid_colour = if on { theme.marked() } else { theme.subtle };
         buf.set_string(
             inner.x,
             y,
@@ -99,30 +99,30 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
             y,
             &row.branch,
             usize::from(name_width),
-            Style::new().fg(theme::HL_HIGH),
+            Style::new().fg(theme.highlight_high),
         );
         // One cell stays free after the name for the closing bracket.
         let room = usize::from(name_width.saturating_sub(branch_width + 1));
         let name = clip(&row.name, room);
         let name_style = if on {
-            Style::new().fg(theme::MARKED).add_modifier(Modifier::BOLD)
+            Style::new().fg(theme.marked()).add_modifier(Modifier::BOLD)
         } else if row.head {
-            Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD)
+            Style::new().fg(theme.text).add_modifier(Modifier::BOLD)
         } else if process.is_some() && load.cpu.max(load.gpu.unwrap_or(0.0)) >= 10.0 {
-            Style::new().fg(theme::TEXT)
+            Style::new().fg(theme.text)
         } else if process.is_none() {
-            Style::new().fg(theme::MUTED)
+            Style::new().fg(theme.muted)
         } else {
-            Style::new().fg(theme::SUBTLE)
+            Style::new().fg(theme.subtle)
         };
         let name_end = buf
             .set_stringn(name_x + branch_width, y, &name, room, name_style)
             .0;
         if on {
             let marker = if app.focus == Pane::Proc {
-                theme::MARKER
+                theme.marker()
             } else {
-                theme::MUTED
+                theme.muted
             };
             let marker = Style::new().fg(marker).add_modifier(Modifier::BOLD);
             buf.set_string(marker_x, y, "[", marker);
@@ -136,7 +136,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
                     y,
                     format!("{} processes", row.count),
                     usize::from(user_x - after - 1),
-                    Style::new().fg(theme::MUTED),
+                    Style::new().fg(theme.muted),
                 );
             }
         }
@@ -146,7 +146,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
         }
         if let Some(process) = process.filter(|_| wide) {
             let user = clip(or_dash(&process.user), usize::from(USER - 1));
-            buf.set_string(user_x, y, user, Style::new().fg(theme::MUTED));
+            buf.set_string(user_x, y, user, Style::new().fg(theme.muted));
         }
         buf.set_string(
             mem_x,
@@ -159,14 +159,14 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
                     bytes(load.memory)
                 }
             ),
-            Style::new().fg(theme::FOAM),
+            Style::new().fg(theme.foam),
         );
         let (gpu, gpu_colour) = load.gpu.map_or_else(
-            || ("-".to_owned(), theme::MUTED),
-            |gpu| (format!("{gpu:.1}"), level(gpu)),
+            || ("-".to_owned(), theme.muted),
+            |gpu| (format!("{gpu:.1}"), level(theme, gpu)),
         );
         buf.set_string(gpu_x, y, format!("{gpu:>6}"), Style::new().fg(gpu_colour));
-        let colour = level(load.cpu);
+        let colour = level(theme, load.cpu);
         buf.set_string(
             cpu_x,
             y,
@@ -204,6 +204,7 @@ mod tests {
 
     use super::*;
     use crate::app::tests::{process, reading_of};
+    use crate::theme::ROSE_PINE;
     use crate::tree::Shape;
     use crate::ui::tests::row;
 
@@ -226,7 +227,7 @@ mod tests {
     #[test]
     fn the_panel_is_focused_and_counts_the_processes() {
         let buf = drawn(&mut app_with(3), 120, 10);
-        assert_eq!(buf[(0, 0)].fg, theme::MARKER);
+        assert_eq!(buf[(0, 0)].fg, ROSE_PINE.marker());
         let top = row(&buf, 0);
         assert!(top.contains(" proc "), "{top}");
         assert!(top.contains("3 processes"), "{top}");
@@ -259,8 +260,8 @@ mod tests {
         assert!(line.contains("[p2]"), "{line}");
         let open = line.find('[').unwrap();
         let x = u16::try_from(line[..open].chars().count()).unwrap();
-        assert_eq!(buf[(x, 3)].fg, theme::MARKER);
-        assert_eq!(buf[(x + 1, 3)].fg, theme::MARKED);
+        assert_eq!(buf[(x, 3)].fg, ROSE_PINE.marker());
+        assert_eq!(buf[(x + 1, 3)].fg, ROSE_PINE.marked());
         assert!(!row(&buf, 2).contains('['), "{}", row(&buf, 2));
     }
 
@@ -272,8 +273,8 @@ mod tests {
         let line = row(&buf, 2);
         let open = line.find('[').unwrap();
         let x = u16::try_from(line[..open].chars().count()).unwrap();
-        assert_eq!(buf[(x, 2)].fg, theme::MUTED);
-        assert_eq!(buf[(0, 0)].fg, theme::BORDER);
+        assert_eq!(buf[(x, 2)].fg, ROSE_PINE.muted);
+        assert_eq!(buf[(0, 0)].fg, ROSE_PINE.border());
     }
 
     #[test]
@@ -317,9 +318,9 @@ mod tests {
         app.apply(reading_of(vec![process(1, None, 3.0), helper]));
         let buf = drawn(&mut app, 120, 10);
         assert!(row(&buf, 0).contains("apps · cpu ↓"), "{}", row(&buf, 0));
-        assert_eq!(buf[(1, 2)].bg, theme::OVERLAY);
-        assert_eq!(buf[(118, 2)].bg, theme::OVERLAY);
-        assert_ne!(buf[(1, 3)].bg, theme::OVERLAY);
+        assert_eq!(buf[(1, 2)].bg, ROSE_PINE.overlay);
+        assert_eq!(buf[(118, 2)].bg, ROSE_PINE.overlay);
+        assert_ne!(buf[(1, 3)].bg, ROSE_PINE.overlay);
     }
 
     #[test]

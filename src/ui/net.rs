@@ -5,7 +5,6 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 
 use crate::app::{App, Pane};
-use crate::theme;
 use crate::ui::units::bytes;
 use crate::ui::widgets::{braille, pane};
 
@@ -14,6 +13,7 @@ const FLOOR: f32 = 1024.0;
 
 /// Draws the pane and returns where its graph is.
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
+    let theme = app.theme;
     let inner = pane(buf, area, app, Pane::Net, "");
     let Some(last) = app.sample(Pane::Net) else {
         return Rect::default();
@@ -26,14 +26,14 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
     let top = received.iter().chain(&sent).fold(FLOOR, |a, b| a.max(*b)) * 1.2;
     let half = inner.height / 2;
     let halves = [
-        (inner.y, half, "↓", last.net_rx, &received, theme::FOAM),
+        (inner.y, half, "↓", last.net_rx, &received, theme.foam),
         (
             inner.y + half,
             inner.height - half,
             "↑",
             last.net_tx,
             &sent,
-            theme::GOLD,
+            theme.gold,
         ),
     ];
     for (y, height, arrow, now, series, colour) in halves {

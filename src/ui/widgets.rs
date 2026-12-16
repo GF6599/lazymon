@@ -6,7 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, BorderType, Borders, Widget};
 
 use crate::app::{App, Pane, TICK};
-use crate::theme;
+use crate::theme::Palette;
 use crate::ui::units::span;
 
 /// The cell a meter fills.
@@ -24,6 +24,7 @@ const DOTS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x
 /// is the key that goes to the pane, and the focused pane has it in the gold bracket. A pane that
 /// shows the past says how long ago in gold, before `note` or in place of it.
 pub fn pane(buf: &mut Buffer, area: Rect, app: &App, pane: Pane, note: &str) -> Rect {
+    let theme = app.theme;
     let focused = app.focus == pane;
     let number = pane.number().to_string();
     // The blank cells before the name take the number and its bracket.
@@ -43,26 +44,26 @@ pub fn pane(buf: &mut Buffer, area: Rect, app: &App, pane: Pane, note: &str) -> 
         .flatten()
         .find(|note| note_fits(area, &title, note))
         .unwrap_or_default();
-    let inner = panel(buf, area, &title, note, focused);
+    let inner = panel(buf, theme, area, &title, note, focused);
     if inner.is_empty() {
         return inner;
     }
     if let Some(ago) = ago.as_ref().filter(|ago| note.starts_with(ago.as_str())) {
         let x = area.right() - 3 - cells(note);
         let marked = Rect::new(x, area.y, cells(ago), 1);
-        buf.set_style(marked, Style::new().fg(theme::MARKER));
+        buf.set_style(marked, Style::new().fg(theme.marker()));
     }
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let (open, shut, colour) = if focused {
-        ("[", "]", theme::MARKED)
+        ("[", "]", theme.marked())
     } else {
-        (" ", " ", theme::MARKER)
+        (" ", " ", theme.marker())
     };
     let room = usize::from(area.width - 4);
     let title = [
-        (0, open, theme::MARKER),
+        (0, open, theme.marker()),
         (1, &number, colour),
-        (2, shut, theme::MARKER),
+        (2, shut, theme.marker()),
     ];
     for (cell, text, colour) in title.into_iter().take(room) {
         buf.set_string(area.x + 2 + cell, area.y, text, bold.fg(colour));
@@ -82,7 +83,14 @@ fn note_fits(area: Rect, title: &str, note: &str) -> bool {
 
 /// Draws a filled panel with its lower-case title cut into the top rule, and returns the area
 /// inside the frame. A focused panel lights its top-left and bottom-right corners in gold.
-pub fn panel(buf: &mut Buffer, area: Rect, title: &str, note: &str, focused: bool) -> Rect {
+pub fn panel(
+    buf: &mut Buffer,
+    theme: &Palette,
+    area: Rect,
+    title: &str,
+    note: &str,
+    focused: bool,
+) -> Rect {
     let area = area.intersection(buf.area);
     if area.width < 4 || area.height < 2 {
         return Rect::default();
@@ -90,13 +98,13 @@ pub fn panel(buf: &mut Buffer, area: Rect, title: &str, note: &str, focused: boo
     Block::new()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::new().fg(theme::BORDER))
-        .style(Style::new().bg(theme::SURFACE))
+        .border_style(Style::new().fg(theme.border()))
+        .style(Style::new().bg(theme.surface))
         .render(area, buf);
     let title_colour = if focused {
-        theme::MARKED
+        theme.marked()
     } else {
-        theme::SUBTLE
+        theme.subtle
     };
     let room = area.width - 4;
     buf.set_stringn(
@@ -111,7 +119,7 @@ pub fn panel(buf: &mut Buffer, area: Rect, title: &str, note: &str, focused: boo
             area.right() - 4 - cells(note),
             area.y,
             format!(" {note} "),
-            Style::new().fg(theme::MUTED),
+            Style::new().fg(theme.muted),
         );
     }
     if focused {
@@ -125,7 +133,7 @@ pub fn panel(buf: &mut Buffer, area: Rect, title: &str, note: &str, focused: boo
             (right - 1, bottom),
             (right, bottom - 1),
         ] {
-            buf[(x, y)].set_fg(theme::MARKER);
+            buf[(x, y)].set_fg(theme.marker());
         }
     }
     Rect::new(area.x + 1, area.y + 1, area.width - 2, area.height - 2)
@@ -172,14 +180,18 @@ pub fn braille(buf: &mut Buffer, area: Rect, series: &[f32], max: f32, colours: 
 }
 
 /// Draws a one-row meter filled to `percent`, in `colour`, or in love above 85 %.
-pub fn meter(buf: &mut Buffer, area: Rect, percent: f32, colour: Color) {
+pub fn meter(buf: &mut Buffer, theme: &Palette, area: Rect, percent: f32, colour: Color) {
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let colour = if percent > 85.0 { theme::LOVE } else { colour };
+    let colour = if percent > 85.0 { theme.love } else { colour };
     let full = ((percent / 100.0).clamp(0.0, 1.0) * f32::from(area.width)).round() as u16;
     for i in 0..area.width {
-        let fg = if i < full { colour } else { theme::HL_MED };
+        let fg = if i < full {
+            colour
+        } else {
+            theme.highlight_med
+        };
         buf[(area.x + i, area.y)].set_symbol(METER).set_fg(fg);
     }
 }
@@ -204,6 +216,7 @@ mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
     use super::*;
+    use crate::theme::ROSE_PINE;
 
     fn cells(buf: &Buffer, y: u16) -> String {
         (buf.area.x..buf.area.x + buf.area.width)
@@ -215,7 +228,7 @@ mod tests {
     fn a_braille_cell_draws_two_samples_side_by_side() {
         let area = Rect::new(0, 0, 1, 1);
         let mut buf = Buffer::empty(area);
-        braille(&mut buf, area, &[0.0, 100.0], 100.0, &[theme::FOAM]);
+        braille(&mut buf, area, &[0.0, 100.0], 100.0, &[ROSE_PINE.foam]);
         // The left column is empty and the right column is full: dots 4, 5, 6 and 8.
         assert_eq!(cells(&buf, 0), "\u{28b8}");
     }
@@ -224,7 +237,7 @@ mod tests {
     fn a_braille_graph_fills_from_the_bottom_dot() {
         let area = Rect::new(0, 0, 1, 2);
         let mut buf = Buffer::empty(area);
-        braille(&mut buf, area, &[25.0, 25.0], 100.0, &[theme::FOAM]);
+        braille(&mut buf, area, &[25.0, 25.0], 100.0, &[ROSE_PINE.foam]);
         // 25 % of eight dot rows is the bottom two, both in the lower cell.
         assert_eq!(cells(&buf, 0), " ");
         assert_eq!(cells(&buf, 1), "\u{28e4}");
@@ -234,7 +247,7 @@ mod tests {
     fn a_braille_graph_puts_the_newest_sample_at_the_right_edge() {
         let area = Rect::new(0, 0, 3, 1);
         let mut buf = Buffer::empty(area);
-        braille(&mut buf, area, &[100.0, 100.0], 100.0, &[theme::FOAM]);
+        braille(&mut buf, area, &[100.0, 100.0], 100.0, &[ROSE_PINE.foam]);
         assert_eq!(cells(&buf, 0), "  \u{28ff}");
     }
 
@@ -247,17 +260,17 @@ mod tests {
             area,
             &[100.0, 100.0],
             100.0,
-            &[theme::PINE, theme::LOVE],
+            &[ROSE_PINE.pine, ROSE_PINE.love],
         );
-        assert_eq!(buf[(0, 1)].fg, theme::PINE);
-        assert_eq!(buf[(0, 0)].fg, theme::LOVE);
+        assert_eq!(buf[(0, 1)].fg, ROSE_PINE.pine);
+        assert_eq!(buf[(0, 0)].fg, ROSE_PINE.love);
     }
 
     #[test]
     fn a_spark_draws_one_height_per_sample_with_the_newest_at_the_right() {
         let area = Rect::new(0, 0, 4, 1);
         let mut buf = Buffer::empty(area);
-        spark(&mut buf, area, &[0.0, 50.0, 100.0], 100.0, theme::FOAM);
+        spark(&mut buf, area, &[0.0, 50.0, 100.0], 100.0, ROSE_PINE.foam);
         assert_eq!(cells(&buf, 0), " ▁▅█");
     }
 
@@ -265,30 +278,30 @@ mod tests {
     fn a_meter_fills_its_share_and_greys_the_rest() {
         let area = Rect::new(0, 0, 10, 1);
         let mut buf = Buffer::empty(area);
-        meter(&mut buf, area, 50.0, theme::FOAM);
+        meter(&mut buf, &ROSE_PINE, area, 50.0, ROSE_PINE.foam);
         assert_eq!(cells(&buf, 0), METER.repeat(10));
-        assert_eq!(buf[(4, 0)].fg, theme::FOAM);
-        assert_eq!(buf[(5, 0)].fg, theme::HL_MED);
+        assert_eq!(buf[(4, 0)].fg, ROSE_PINE.foam);
+        assert_eq!(buf[(5, 0)].fg, ROSE_PINE.highlight_med);
     }
 
     #[test]
     fn a_meter_above_85_percent_turns_love() {
         let area = Rect::new(0, 0, 10, 1);
         let mut buf = Buffer::empty(area);
-        meter(&mut buf, area, 90.0, theme::FOAM);
-        assert_eq!(buf[(0, 0)].fg, theme::LOVE);
+        meter(&mut buf, &ROSE_PINE, area, 90.0, ROSE_PINE.foam);
+        assert_eq!(buf[(0, 0)].fg, ROSE_PINE.love);
     }
 
     #[test]
     fn a_panel_cuts_its_title_into_the_top_rule_and_returns_the_inside() {
         let area = Rect::new(0, 0, 20, 5);
         let mut buf = Buffer::empty(area);
-        let inner = panel(&mut buf, area, "cpu", "14 cores", false);
+        let inner = panel(&mut buf, &ROSE_PINE, area, "cpu", "14 cores", false);
         assert_eq!(inner, Rect::new(1, 1, 18, 3));
         let top = cells(&buf, 0);
         assert!(top.starts_with("┌─ cpu "), "{top}");
         assert!(top.ends_with(" 14 cores ─┐"), "{top}");
-        assert_eq!(buf[(1, 1)].bg, theme::SURFACE);
+        assert_eq!(buf[(1, 1)].bg, ROSE_PINE.surface);
     }
 
     #[test]
@@ -302,21 +315,21 @@ mod tests {
         };
         let (title, colour) = top(&app);
         assert!(title.starts_with("┌─ 3 net ─"), "{title}");
-        assert_eq!(colour, theme::MARKER);
+        assert_eq!(colour, ROSE_PINE.marker());
         app.focus = Pane::Net;
         let (title, colour) = top(&app);
         assert!(title.starts_with("┌─[3] net ─"), "{title}");
-        assert_eq!(colour, theme::MARKED);
+        assert_eq!(colour, ROSE_PINE.marked());
     }
 
     #[test]
     fn a_focused_panel_lights_two_corners_in_gold() {
         let area = Rect::new(0, 0, 20, 5);
         let mut buf = Buffer::empty(area);
-        panel(&mut buf, area, "proc", "", true);
-        assert_eq!(buf[(0, 0)].fg, theme::MARKER);
-        assert_eq!(buf[(19, 4)].fg, theme::MARKER);
-        assert_eq!(buf[(19, 0)].fg, theme::BORDER);
-        assert_eq!(buf[(4, 0)].fg, theme::MARKED);
+        panel(&mut buf, &ROSE_PINE, area, "proc", "", true);
+        assert_eq!(buf[(0, 0)].fg, ROSE_PINE.marker());
+        assert_eq!(buf[(19, 4)].fg, ROSE_PINE.marker());
+        assert_eq!(buf[(19, 0)].fg, ROSE_PINE.border());
+        assert_eq!(buf[(4, 0)].fg, ROSE_PINE.marked());
     }
 }

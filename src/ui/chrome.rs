@@ -6,7 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::app::{App, Mode, Pane, TICK};
-use crate::theme;
+use crate::theme::Palette;
 use crate::ui::keys::{ALWAYS, KEYS};
 
 /// The powerline separators. Ghostty and other modern terminals draw them without a Nerd Font.
@@ -45,10 +45,10 @@ impl Segment {
 }
 
 /// Segments that point right, starting at the left edge.
-fn left(segments: &[Segment]) -> Line<'static> {
+fn left(theme: &Palette, segments: &[Segment]) -> Line<'static> {
     let mut spans = Vec::new();
     for (i, segment) in segments.iter().enumerate() {
-        let next = segments.get(i + 1).map_or(theme::BASE, |s| s.bg);
+        let next = segments.get(i + 1).map_or(theme.base, |s| s.bg);
         spans.push(segment.span());
         spans.push(Span::styled(
             POINT_RIGHT,
@@ -59,11 +59,11 @@ fn left(segments: &[Segment]) -> Line<'static> {
 }
 
 /// Segments that point left, ending at the right edge.
-fn right(segments: &[Segment]) -> Line<'static> {
+fn right(theme: &Palette, segments: &[Segment]) -> Line<'static> {
     let mut spans = Vec::new();
     for (i, segment) in segments.iter().enumerate() {
         let before = if i == 0 {
-            theme::BASE
+            theme.base
         } else {
             segments[i - 1].bg
         };
@@ -77,19 +77,20 @@ fn right(segments: &[Segment]) -> Line<'static> {
 }
 
 pub fn top(frame: &mut Frame, area: Rect, app: &App) {
+    let theme = app.theme;
     let row = Rect { height: 1, ..area };
     let mut marks = vec![
-        Segment::new("{lazytop}", theme::BASE, theme::IRIS).bold(),
-        Segment::new(app.host.clone(), theme::TEXT, theme::OVERLAY),
+        Segment::new("{lazytop}", theme.base, theme.iris).bold(),
+        Segment::new(app.host.clone(), theme.text, theme.overlay),
     ];
     if let Some(seconds) = app.uptime {
         marks.push(Segment::new(
             format!("up {}", uptime(seconds)),
-            theme::SUBTLE,
-            theme::HL_MED,
+            theme.subtle,
+            theme.highlight_med,
         ));
     }
-    let mark = left(&marks);
+    let mark = left(theme, &marks);
     let mut states = Vec::new();
     let hidden: Vec<String> = Pane::ALL
         .into_iter()
@@ -98,17 +99,17 @@ pub fn top(frame: &mut Frame, area: Rect, app: &App) {
         .collect();
     if !hidden.is_empty() {
         let text = format!("hidden {}", hidden.join(" "));
-        states.push(Segment::new(text, theme::SUBTLE, theme::OVERLAY));
+        states.push(Segment::new(text, theme.subtle, theme.overlay));
     }
     if let Some([one, five, fifteen]) = app.load {
         states.push(Segment::new(
             format!("load {one:.2} {five:.2} {fifteen:.2}"),
-            theme::SUBTLE,
-            theme::HL_MED,
+            theme.subtle,
+            theme.highlight_med,
         ));
     }
-    states.push(Segment::new(format!("{}ms", TICK.as_millis()), theme::BASE, theme::FOAM).bold());
-    let status = right(&states);
+    states.push(Segment::new(format!("{}ms", TICK.as_millis()), theme.base, theme.foam).bold());
+    let status = right(theme, &states);
     let status_width = u16::try_from(status.width()).unwrap_or(u16::MAX);
     frame.render_widget(mark, row);
     if status_width + 20 <= row.width {
@@ -130,6 +131,7 @@ fn uptime(seconds: u64) -> String {
 }
 
 pub fn keys(frame: &mut Frame, area: Rect, app: &App) {
+    let theme = app.theme;
     if area.height == 0 {
         return;
     }
@@ -138,8 +140,8 @@ pub fn keys(frame: &mut Frame, area: Rect, app: &App) {
         height: 1,
         ..area
     };
-    let key = Style::new().fg(theme::GOLD).add_modifier(Modifier::BOLD);
-    let label = Style::new().fg(theme::MUTED);
+    let key = Style::new().fg(theme.gold).add_modifier(Modifier::BOLD);
+    let label = Style::new().fg(theme.muted);
     let hint = |spans: &mut Vec<Span<'static>>, k: &'static str, l: &str| {
         spans.push(Span::styled(k, key));
         spans.push(Span::styled(format!(" {l}  "), label));
@@ -150,16 +152,16 @@ pub fn keys(frame: &mut Frame, area: Rect, app: &App) {
             spans.push(Span::styled("/", key));
             spans.push(Span::styled(
                 app.view.filter.clone(),
-                Style::new().fg(theme::TEXT),
+                Style::new().fg(theme.text),
             ));
-            spans.push(Span::styled("▏  ", Style::new().fg(theme::GOLD)));
+            spans.push(Span::styled("▏  ", Style::new().fg(theme.gold)));
             hint(&mut spans, "⏎", "keep");
             hint(&mut spans, "esc", "clear");
         }
         Mode::Confirm { pid, name, .. } => {
             spans.push(Span::styled(
                 format!("kill {pid} {name}?  "),
-                Style::new().fg(theme::LOVE).add_modifier(Modifier::BOLD),
+                Style::new().fg(theme.love).add_modifier(Modifier::BOLD),
             ));
             hint(&mut spans, "y", "yes");
             hint(&mut spans, "any key", "no");
@@ -167,11 +169,11 @@ pub fn keys(frame: &mut Frame, area: Rect, app: &App) {
         Mode::Browse | Mode::Help => {
             let zoom = if app.zoom { " zoom" } else { "" };
             let place = format!("{} {}{zoom}", app.focus.number(), app.focus.name());
-            spans = left(&[Segment::new(place, theme::BASE, theme::GOLD).bold()]).spans;
+            spans = left(theme, &[Segment::new(place, theme.base, theme.gold).bold()]).spans;
             spans.push(Span::raw(" "));
             if let Some(notice) = &app.notice {
                 let notice = format!("{notice}  ");
-                spans.push(Span::styled(notice, Style::new().fg(theme::TEXT)));
+                spans.push(Span::styled(notice, Style::new().fg(theme.text)));
             }
             let width = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
             let mut last = Vec::new();

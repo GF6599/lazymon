@@ -5,7 +5,6 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 
 use crate::app::{App, Pane};
-use crate::theme;
 use crate::ui::units::bytes;
 use crate::ui::widgets::{braille, meter, pane, spark};
 
@@ -16,6 +15,7 @@ const RATE: u16 = 14;
 
 /// Draws the pane and returns where its graph is.
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
+    let theme = app.theme;
     let inner = pane(buf, area, app, Pane::Disk, &app.disk_name);
     let Some(last) = app.sample(Pane::Disk) else {
         return Rect::default();
@@ -30,28 +30,29 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
     };
     meter(
         buf,
+        theme,
         Rect::new(inner.x, inner.y, inner.width - 5, 1),
         percent,
-        theme::GOLD,
+        theme.gold,
     );
     buf.set_string(
         inner.right() - 4,
         inner.y,
         format!("{percent:>3.0}%"),
-        Style::new().fg(theme::TEXT),
+        Style::new().fg(theme.text),
     );
     buf.set_string(
         inner.x,
         inner.y + 1,
         format!("{} of {}", bytes(last.disk_used), bytes(last.disk_total)),
-        Style::new().fg(theme::MUTED),
+        Style::new().fg(theme.muted),
     );
     let read: Vec<f32> = app.history.iter().map(|s| s.disk_read as f32).collect();
     let write: Vec<f32> = app.history.iter().map(|s| s.disk_write as f32).collect();
     let top = read.iter().chain(&write).fold(FLOOR, |a, b| a.max(*b)) * 1.2;
     let rates = [
-        (inner.y + 2, "read", last.disk_read, &read, theme::FOAM),
-        (inner.y + 3, "write", last.disk_write, &write, theme::ROSE),
+        (inner.y + 2, "read", last.disk_read, &read, theme.foam),
+        (inner.y + 3, "write", last.disk_write, &write, theme.rose),
     ];
     for (y, label, now, series, colour) in rates {
         buf.set_string(
@@ -66,7 +67,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
     let graph_top = inner.y + 4;
     if graph_top < inner.bottom() {
         let graph = Rect::new(inner.x, graph_top, inner.width, inner.bottom() - graph_top);
-        braille(buf, graph, &write, top, &[theme::ROSE]);
+        braille(buf, graph, &write, top, &[theme.rose]);
         graph
     } else {
         Rect::default()

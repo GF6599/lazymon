@@ -5,15 +5,18 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 
 use crate::app::{App, Pane};
-use crate::theme;
+use crate::theme::Palette;
 use crate::ui::units::bytes;
 use crate::ui::widgets::{braille, meter, pane};
 
 /// The graph colours from the bottom row to the top row.
-pub const GRAPH: &[Color] = &[theme::PINE, theme::LEAF, theme::GOLD];
+pub fn graph_colours(theme: &Palette) -> Vec<Color> {
+    vec![theme.pine, theme.leaf, theme.gold]
+}
 
 /// Draws the pane and returns where its graph is.
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
+    let theme = app.theme;
     let inner = pane(buf, area, app, Pane::Gpu, &app.gpu_name);
     let Some(last) = app.sample(Pane::Gpu) else {
         return Rect::default();
@@ -26,28 +29,29 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
             inner.x,
             inner.y,
             "unavailable",
-            Style::new().fg(theme::MUTED),
+            Style::new().fg(theme.muted),
         );
         return Rect::default();
     };
-    buf.set_string(inner.x, inner.y, "busy", Style::new().fg(theme::SUBTLE));
+    buf.set_string(inner.x, inner.y, "busy", Style::new().fg(theme.subtle));
     meter(
         buf,
+        theme,
         Rect::new(inner.x + 6, inner.y, inner.width - 11, 1),
         gpu.busy,
-        theme::LEAF,
+        theme.leaf,
     );
     buf.set_string(
         inner.right() - 4,
         inner.y,
         format!("{:>3.0}%", gpu.busy),
-        Style::new().fg(theme::TEXT),
+        Style::new().fg(theme.text),
     );
     buf.set_string(
         inner.x,
         inner.y + 1,
         format!("{} in use", bytes(gpu.memory)),
-        Style::new().fg(theme::MUTED),
+        Style::new().fg(theme.muted),
     );
     let graph_top = inner.y + 2;
     if graph_top < inner.bottom() {
@@ -57,7 +61,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
             .map(|s| s.gpu.map_or(0.0, |g| g.busy))
             .collect();
         let graph = Rect::new(inner.x, graph_top, inner.width, inner.bottom() - graph_top);
-        braille(buf, graph, &series, 100.0, GRAPH);
+        braille(buf, graph, &series, 100.0, &graph_colours(theme));
         graph
     } else {
         Rect::default()

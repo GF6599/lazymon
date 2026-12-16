@@ -20,15 +20,16 @@ use ratatui::style::Style;
 use ratatui::widgets::Block;
 
 use crate::app::{App, Pane};
-use crate::theme;
+use crate::theme::Palette;
 use crate::ui::widgets::{BRAILLE, SAMPLES};
 
 /// How a graph pane draws itself. It returns where its graph is.
 type Draw = fn(&mut Buffer, Rect, &App) -> Rect;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
+    let theme = app.theme;
     let area = frame.area();
-    frame.render_widget(Block::new().style(Style::new().bg(theme::BASE)), area);
+    frame.render_widget(Block::new().style(Style::new().bg(theme.base)), area);
     chrome::top(frame, area, app);
     let areas = layout::split(area, app.shown);
     app.areas = areas.list();
@@ -60,7 +61,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 draw(buf, area, app);
             }
             if let Some(back) = app.back {
-                moment(buf, graph, back);
+                moment(buf, theme, graph, back);
             }
         }
     }
@@ -74,23 +75,23 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
     chrome::keys(frame, area, app);
     if app.mode == crate::app::Mode::Help {
-        keys::draw(frame.buffer_mut(), area);
+        keys::draw(frame.buffer_mut(), theme, area);
     }
 }
 
 /// Marks the cell that holds the sample `back` before the newest one, from the top of the graph
 /// to its bottom.
-fn moment(buf: &mut Buffer, graph: Rect, back: usize) {
+fn moment(buf: &mut Buffer, theme: &Palette, graph: Rect, back: usize) {
     let cells = u16::try_from(back).unwrap_or(u16::MAX) / SAMPLES;
     let x = graph.right().saturating_sub(1 + cells).max(graph.x);
     for y in graph.y..graph.bottom() {
         let cell = &mut buf[(x, y)];
         // The bars of some graphs are gold too, so the line needs a ground of its own.
-        cell.set_bg(theme::HL_HIGH);
+        cell.set_bg(theme.highlight_high);
         if cell.symbol() == " " {
-            cell.set_symbol("│").set_fg(theme::MARKER);
+            cell.set_symbol("│").set_fg(theme.marker());
         } else if cell.symbol().chars().all(|c| c >= BRAILLE) {
-            cell.set_fg(theme::MARKER);
+            cell.set_fg(theme.marker());
         }
     }
 }
@@ -104,6 +105,7 @@ pub(crate) mod tests {
     use ratatui::buffer::Buffer;
 
     use super::*;
+    use crate::theme::ROSE_PINE;
 
     pub fn render(app: &mut App, width: u16, height: u16) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -254,7 +256,7 @@ pub(crate) mod tests {
         assert!(cores.contains("70%"), "{cores}");
         // The graph ends at column 113, and 20 samples take 10 cells.
         assert_eq!(screen[(103, 2)].symbol(), "│");
-        assert_eq!(screen[(103, 2)].fg, theme::MARKER);
+        assert_eq!(screen[(103, 2)].fg, ROSE_PINE.marker());
         assert_ne!(screen[(104, 2)].symbol(), "│");
         assert!(row(&screen, 49).contains("h l time"));
     }
@@ -288,8 +290,8 @@ pub(crate) mod tests {
             row(&screen, 14)
         );
         // The pane ends at column 79, and two samples take one cell.
-        assert_eq!(screen[(77, 19)].bg, theme::HL_HIGH);
-        assert_eq!(screen[(76, 19)].bg, theme::SURFACE);
+        assert_eq!(screen[(77, 19)].bg, ROSE_PINE.highlight_high);
+        assert_eq!(screen[(76, 19)].bg, ROSE_PINE.surface);
     }
 
     #[test]
