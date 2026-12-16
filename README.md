@@ -1,0 +1,53 @@
+# 📊 lazytop
+
+A system monitor for the terminal. One screen shows the CPU, memory, network, disk and GPU as graphs over the last minutes, and a process tree under them that you can filter, sort, fold and end a process from.
+
+## Install
+
+From a clone, with a Rust toolchain of 1.88 or later, because the code uses the let chains of the 2024 edition:
+
+```sh
+cargo install --path . --locked
+```
+
+lazytop is built and tested on macOS. The GPU panel reads Apple silicon only, and says so on other machines.
+
+## Usage
+
+```sh
+lazytop
+```
+
+The screen redraws every 500 ms. The bottom row names the keys for what you are doing.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down`, `PageUp` / `PageDown` | Move the selection a row, or 10 rows |
+| `Home` / `End` | Go to the first or the last process |
+| `/` | Type a filter. `Enter` keeps it, `Esc` clears it |
+| `s` | Sort by the next column: cpu, mem, pid, name |
+| `t` | Switch between the tree and a flat list |
+| `Enter` | Open or close the fold of the selected process |
+| `k` | End the selected process, after you answer `y` |
+| `q`, `Ctrl-C` | Quit |
+
+## How it reads the machine
+
+- **CPU.** The graph is the whole CPU, and the meters beside it are the cores. A process figure is a share of one core, so a process busy on four cores reads 400.
+- **Process tree.** Each process sits under its parent, and siblings sort by the chosen column. A subtree that uses no CPU folds into one row with the count it hides, such as `+12`, so the busy processes stay in view. `Enter` turns the fold of one process the other way. A filter matches a name or a pid in any case, and shows the matches as a flat list.
+- **Selection.** The top row stays selected until you move. After a move, the selection follows its process when the order changes.
+- **Disk.** On macOS the panel follows the data volume, where your files live, and not the sealed system volume at `/`.
+- **GPU.** The figures come from the I/O registry through `ioreg`, which needs no root. Apple does not document those keys, so when a macOS release drops them the panel shows `unavailable` and the rest of lazytop works.
+- **Ending a process.** `k` and `y` send SIGTERM through `/bin/kill`. lazytop checks the start time of the process first, so it never signals a new process that took the same pid while the prompt was open. A process of another user needs more rights than lazytop has, and the bottom row shows the refusal.
+- **Names.** A process picks its own name, so lazytop shows each control character in a name as `?`. An escape sequence in a name cannot reach your terminal.
+
+The panels use the Rose Pine palette, and the box and braille characters look best in a terminal that draws them itself, such as Ghostty.
+
+## Development
+
+```sh
+just check    # lint, tests, cargo-deny and the format check
+just run      # run from the source tree
+```
+
+`just tools` installs the cargo-deny version that the gate uses. The tests read the real machine where they can, such as the cores, the memory and this test process in the process list. The GPU parser reads a recorded `ioreg` sample, because GPU load cannot be held still for a test.
