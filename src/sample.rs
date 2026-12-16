@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use sysinfo::{
@@ -55,6 +56,20 @@ pub struct Process {
     /// Seconds from the epoch to the start. With the pid it names one process, because the
     /// system gives the pid of an ended process to a new one.
     pub start: u64,
+}
+
+/// What the detail pane shows of one process beyond its row.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Detail {
+    /// The command line. Empty where the system hides another user's command.
+    pub command: String,
+    /// Such as `Sleeping` or `Runnable`.
+    pub state: String,
+    /// Seconds since the process started.
+    pub run_time: u64,
+    /// The CPU time the process used, in milliseconds.
+    pub cpu_time: u64,
+    pub threads: Option<u32>,
 }
 
 /// Everything one tick reads.
@@ -117,6 +132,25 @@ fn printable(text: &str) -> String {
         .collect()
 }
 
+/// The threads of `pid`. sysinfo counts threads on Linux only, so this asks `ps`.
+fn threads(pid: u32) -> Option<u32> {
+    let output = Command::new("/bin/ps")
+        .args(["-M", "-o", "pid=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    parse_threads(&String::from_utf8_lossy(&output.stdout), pid)
+}
+
+/// The threads in `ps -M -o pid=` output, where each thread line ends in the pid.
+fn parse_threads(text: &str, pid: u32) -> Option<u32> {
+    let pid = pid.to_string();
+    let count = text
+        .lines()
+        .filter(|line| line.split_whitespace().last() == Some(pid.as_str()))
+        .count();
+    u32::try_from(count).ok().filter(|n| *n > 0)
+}
+
 /// Bytes counted over `elapsed` as bytes per second.
 fn rate(bytes: u64, elapsed: Duration) -> u64 {
     let seconds = elapsed.as_secs_f64();
@@ -177,6 +211,33 @@ impl Sampler {
         self.system
             .process(pid)
             .is_some_and(|p| p.start_time() == start)
+    }
+
+    /// The detail of the process `pid` that started at `start`, or `None` when it ended.
+    pub fn detail(&mut self, pid: u32, start: u64) -> Option<Detail> {
+        let id = sysinfo::Pid::from_u32(pid);
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[id]),
+            true,
+            ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet),
+        );
+        let process = self
+            .system
+            .process(id)
+            .filter(|p| p.start_time() == start)?;
+        let command = process
+            .cmd()
+            .iter()
+            .map(|arg| arg.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" ");
+        Some(Detail {
+            command: printable(&command),
+            state: process.status().to_string(),
+            run_time: process.run_time(),
+            cpu_time: process.accumulated_cpu_time(),
+            threads: threads(pid),
+        })
     }
 
     /// The name of the volume that the disk panel follows, such as `Macintosh HD - Data`.
@@ -326,6 +387,32 @@ mod tests {
             let share = process.gpu.expect("a GPU share");
             assert!(share >= 0.0, "{}: {share}", process.name);
         }
+    }
+
+    #[test]
+    fn the_detail_of_this_test_process_has_its_command_and_threads() {
+        let mut sampler = Sampler::new().unwrap();
+        let me = sampler
+            .read()
+            .processes
+            .into_iter()
+            .find(|p| p.pid == std::process::id())
+            .unwrap();
+        let detail = sampler.detail(me.pid, me.start).expect("a detail");
+        assert!(detail.command.contains("lazytop"), "{}", detail.command);
+        assert!(!detail.state.is_empty());
+        assert!(detail.threads.unwrap() >= 1);
+        assert!(sampler.detail(me.pid, me.start + 1).is_none());
+    }
+
+    #[test]
+    fn threads_counts_the_lines_that_end_in_the_pid() {
+        let listing = "USER   PID   TT   %CPU STAT PRI     STIME     UTIME COMMAND      \n\
+            root     1   ??    0.0 S    31T   0:00.10   0:00.00 /sbin/l     1\n\
+                     1         0.0 S    37T   0:00.01   0:00.01             1\n\
+            a name with a line break 1x\n";
+        assert_eq!(parse_threads(listing, 1), Some(2));
+        assert_eq!(parse_threads("", 1), None);
     }
 
     #[test]

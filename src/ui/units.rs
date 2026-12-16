@@ -16,9 +16,32 @@ pub fn bytes(value: u64) -> String {
     }
 }
 
+/// Seconds as the two largest units: `12s`, `4m 5s`, `3h 12m`, `2d 16h`.
+pub fn span(seconds: u64) -> String {
+    let (days, hours) = (seconds / 86_400, seconds % 86_400 / 3_600);
+    let (minutes, rest) = (seconds % 3_600 / 60, seconds % 60);
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else if hours > 0 {
+        format!("{hours}h {minutes}m")
+    } else if minutes > 0 {
+        format!("{minutes}m {rest}s")
+    } else {
+        format!("{rest}s")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_span_gives_the_two_largest_units() {
+        assert_eq!(span(12), "12s");
+        assert_eq!(span(245), "4m 5s");
+        assert_eq!(span(3 * 3_600 + 12 * 60 + 7), "3h 12m");
+        assert_eq!(span(2 * 86_400 + 16 * 3_600 + 59), "2d 16h");
+    }
 
     #[test]
     fn bytes_use_the_largest_unit_with_one_decimal_below_100() {

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
-use crate::sample::{HISTORY, History, Process, Reading};
+use crate::sample::{Detail, HISTORY, History, Process, Reading};
 use crate::tree::{self, Row, View};
 
 /// How often the monitor takes a sample and redraws.
@@ -112,6 +112,8 @@ pub struct App {
     /// The pid and start time of a process the reader confirmed to end. The loop checks that
     /// the process still runs, sends the signal and clears it.
     pub kill: Option<(u32, u64)>,
+    /// The detail of a process, with the pid and the start time it was read for.
+    pub detail: Option<((u32, u64), Detail)>,
     /// A message for the key row, such as the result of a kill. The next key clears it.
     pub notice: Option<String>,
     /// Seconds since boot, from the last reading.
@@ -121,6 +123,26 @@ pub struct App {
 }
 
 impl App {
+    /// The process `pid` of the last reading.
+    pub fn process(&self, pid: u32) -> Option<&Process> {
+        self.processes.iter().find(|p| p.pid == pid)
+    }
+
+    /// The pid and the start time of the selected row.
+    pub fn selection(&self) -> Option<(u32, u64)> {
+        self.rows
+            .get(self.selected)
+            .map(|row| (row.process.pid, row.process.start))
+    }
+
+    /// The detail, when it was read for the selected row.
+    pub fn selected_detail(&self) -> Option<&Detail> {
+        self.detail
+            .as_ref()
+            .filter(|(key, _)| Some(*key) == self.selection())
+            .map(|(_, detail)| detail)
+    }
+
     pub fn new(host: String) -> Self {
         Self {
             host,
@@ -141,6 +163,7 @@ impl App {
             proc_offset: 0,
             mode: Mode::default(),
             kill: None,
+            detail: None,
             notice: None,
             uptime: None,
             load: None,
@@ -383,6 +406,28 @@ pub(crate) mod tests {
             process(2, None, b),
             process(3, None, c),
         ])
+    }
+
+    #[test]
+    fn the_detail_shows_only_for_the_row_it_was_read_for() {
+        let mut app = App::new("host".into());
+        app.apply(three_roots(30.0, 20.0, 10.0));
+        let first = (1, 0);
+        assert_eq!(app.selection(), Some(first));
+        app.detail = Some((
+            first,
+            Detail {
+                command: "p1 --flag".into(),
+                ..Detail::default()
+            },
+        ));
+        assert_eq!(
+            app.selected_detail().map(|d| d.command.as_str()),
+            Some("p1 --flag")
+        );
+        press(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        assert_ne!(app.selection(), Some(first));
+        assert!(app.selected_detail().is_none());
     }
 
     fn press_char(app: &mut App, c: char) {
