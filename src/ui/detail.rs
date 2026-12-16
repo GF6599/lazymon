@@ -6,7 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 
 use crate::app::App;
 use crate::theme;
-use crate::ui::proc::SPARK_FLOOR;
+use crate::ui::proc::{SPARK_FLOOR, clip};
 use crate::ui::units::{bytes, span};
 use crate::ui::widgets::{braille, panel};
 use crate::ui::{cpu, gpu, mem};
@@ -139,7 +139,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
     line(buf, &process.name, name);
     let muted = Style::new().fg(theme::MUTED);
     if inner.height < TALL {
-        line(buf, command, muted);
+        line(buf, &clip(command, width), muted);
         let facts =
             format!("parent {parent} · {user} · up {started} · {threads} threads · {cpu_time} cpu");
         line(buf, &facts, Style::new().fg(theme::SUBTLE));
@@ -166,7 +166,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
         }
         return;
     }
-    let chars: Vec<char> = command.chars().collect();
+    let chars: Vec<char> = clip(command, width * COMMAND_LINES).chars().collect();
     for part in chars.chunks(width.max(1)).take(COMMAND_LINES) {
         line(buf, &part.iter().collect::<String>(), muted);
     }
@@ -337,6 +337,28 @@ mod tests {
             "{label}"
         );
         assert!(has_braille(&row(&buf, 5)), "{}", text(&buf));
+    }
+
+    #[test]
+    fn a_command_that_does_not_fit_ends_in_an_ellipsis() {
+        let mut app = app_on_child(true);
+        if let Some((_, detail)) = app.detail.as_mut() {
+            detail.command = "x".repeat(300);
+        }
+        let tall = drawn(&app, 64, 23);
+        assert!(
+            row(&tall, 4)
+                .trim_end_matches('│')
+                .trim_end()
+                .ends_with('…')
+        );
+        let strip = drawn(&app, 80, 9);
+        assert!(
+            row(&strip, 2)
+                .trim_end_matches('│')
+                .trim_end()
+                .ends_with('…')
+        );
     }
 
     #[test]

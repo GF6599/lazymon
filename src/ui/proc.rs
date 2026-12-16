@@ -176,7 +176,7 @@ fn or_dash(text: &str) -> &str {
 }
 
 /// Cuts `text` to `width` characters, ending in `…` when it was longer.
-fn clip(text: &str, width: usize) -> String {
+pub fn clip(text: &str, width: usize) -> String {
     if text.chars().count() <= width {
         text.to_owned()
     } else {
