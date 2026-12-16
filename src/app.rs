@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use ratatui::layout::{Position, Rect};
 
 use crate::sample::{Detail, HISTORY, History, Process, Reading};
-use crate::tree::{self, Row, View};
+use crate::tree::{self, Load, Row, View};
 
 /// How often the monitor takes a sample and redraws.
 pub const TICK: Duration = Duration::from_millis(500);
@@ -23,6 +23,9 @@ pub const LINE_SPAN: Duration = Duration::from_secs(120);
 /// How many samples each process keeps: [`LINE_SPAN`] at the tick.
 pub const LINE: usize = (LINE_SPAN.as_millis() / TICK.as_millis()) as usize;
 
+/// How many samples the rank of a row in the tree averages: 5 seconds at the tick.
+const RANK: usize = 10;
+
 /// The samples of one process. Each holds up to twice [`LINE`], so the oldest half goes in one
 /// move and not one sample per tick.
 #[derive(Debug, Default)]
@@ -32,12 +35,12 @@ struct Samples {
     gpu: Vec<f32>,
 }
 
-/// The last [`LINE`] samples of one process, oldest first.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Line<'a> {
-    pub cpu: &'a [f32],
-    pub memory: &'a [u64],
-    pub gpu: &'a [f32],
+/// The samples of one process or the sum of a group, oldest first.
+#[derive(Debug, Default, Clone)]
+pub struct Line {
+    pub cpu: Vec<f32>,
+    pub memory: Vec<f32>,
+    pub gpu: Vec<f32>,
 }
 
 fn keep<T>(samples: &mut Vec<T>, value: T) {
@@ -47,8 +50,11 @@ fn keep<T>(samples: &mut Vec<T>, value: T) {
     }
 }
 
-fn recent<T>(samples: &[T]) -> &[T] {
-    &samples[samples.len().saturating_sub(LINE)..]
+/// Adds the newest `values` to the end of `sum`, because a young process has fewer samples.
+fn add<T: Copy>(sum: &mut [f32], values: &[T], number: fn(T) -> f32) {
+    for (total, value) in sum.iter_mut().rev().zip(values.iter().rev()) {
+        *total += number(*value);
+    }
 }
 
 /// How far one step of the mouse wheel moves the selection.
@@ -227,21 +233,47 @@ impl App {
         self.rebuild();
     }
 
-    /// The samples of the last 2 minutes of the process, oldest first. A process that this app
-    /// has not seen has none.
-    pub fn line(&self, pid: u32, start: u64) -> Line<'_> {
-        self.lines
-            .get(&(pid, start))
-            .map_or_else(Line::default, |s| Line {
-                cpu: recent(&s.cpu),
-                memory: recent(&s.memory),
-                gpu: recent(&s.gpu),
+    /// The last samples of `members` added up, at most `most` of them and oldest first. A
+    /// process that this app has not seen has none.
+    pub fn samples(&self, members: &[(u32, u64)], most: usize) -> Line {
+        let found: Vec<&Samples> = members
+            .iter()
+            .filter_map(|key| self.lines.get(key))
+            .collect();
+        let longest = found.iter().map(|s| s.cpu.len()).max().unwrap_or(0);
+        let empty = vec![0.0; longest.min(most)];
+        let mut line = Line {
+            cpu: empty.clone(),
+            memory: empty.clone(),
+            gpu: empty,
+        };
+        for samples in found {
+            add(&mut line.cpu, &samples.cpu, |v| v);
+            add(&mut line.memory, &samples.memory, |v| v as f32);
+            add(&mut line.gpu, &samples.gpu, |v| v);
+        }
+        line
+    }
+
+    /// The mean load of each process over the last [`RANK`] samples.
+    fn steady(&self) -> Vec<Load> {
+        let mean = |values: &[f32]| values.iter().sum::<f32>() / values.len().max(1) as f32;
+        self.processes
+            .iter()
+            .map(|p| {
+                let line = self.samples(&[(p.pid, p.start)], RANK);
+                Load {
+                    cpu: mean(&line.cpu),
+                    gpu: p.gpu.map(|_| mean(&line.gpu)),
+                    memory: p.memory,
+                }
             })
+            .collect()
     }
 
     /// Orders the rows again and keeps the selection on its process while it is listed.
     fn rebuild(&mut self) {
-        self.rows = tree::rows(&self.processes, &self.view);
+        self.rows = tree::rows(&self.processes, &self.steady(), &self.view);
         let Some(pid) = self.followed else {
             self.selected = 0;
             return;
@@ -594,11 +626,18 @@ pub(crate) mod tests {
         assert_eq!(selected_pid(&app), 3);
     }
 
+    /// Applies a load for as long as the rank of a row looks back.
+    fn hold(app: &mut App, a: f32, b: f32, c: f32) {
+        for _ in 0..RANK {
+            app.apply(three_roots(a, b, c));
+        }
+    }
+
     #[test]
     fn until_the_reader_moves_the_selection_stays_on_the_top_row() {
         let mut app = App::new("host".into());
         app.apply(three_roots(30.0, 20.0, 10.0));
-        app.apply(three_roots(10.0, 20.0, 30.0));
+        hold(&mut app, 10.0, 20.0, 30.0);
         assert_eq!(app.selected, 0);
         assert_eq!(selected_pid(&app), 3);
     }
@@ -609,7 +648,7 @@ pub(crate) mod tests {
         app.apply(three_roots(30.0, 20.0, 10.0));
         press(&mut app, KeyCode::Down, KeyModifiers::NONE);
         press(&mut app, KeyCode::Home, KeyModifiers::NONE);
-        app.apply(three_roots(10.0, 20.0, 30.0));
+        hold(&mut app, 10.0, 20.0, 30.0);
         assert_eq!(selected_pid(&app), 3);
     }
 
@@ -618,11 +657,11 @@ pub(crate) mod tests {
         let mut app = App::new("host".into());
         app.apply(three_roots(30.0, 20.0, 10.0));
         press(&mut app, KeyCode::Down, KeyModifiers::NONE);
-        app.apply(three_roots(10.0, 20.0, 30.0));
+        hold(&mut app, 10.0, 20.0, 30.0);
         assert_eq!(selected_pid(&app), 2);
         assert_eq!(app.selected, 1);
         press(&mut app, KeyCode::End, KeyModifiers::NONE);
-        app.apply(three_roots(10.0, 20.0, 30.0));
+        hold(&mut app, 10.0, 20.0, 30.0);
         assert_eq!(selected_pid(&app), 1);
     }
 
@@ -673,11 +712,11 @@ pub(crate) mod tests {
             p.gpu = Some(n as f32);
             app.apply(reading_of(vec![p]));
         }
-        let line = app.line(1, 0);
+        let line = app.samples(&[(1, 0)], LINE);
         assert_eq!(line.cpu.len(), LINE);
         assert_eq!(line.cpu.first(), Some(&6.0));
         assert_eq!(line.cpu.last(), Some(&((LINE + 5) as f32)));
-        assert_eq!(line.memory.first(), Some(&6));
+        assert_eq!(line.memory.first(), Some(&6.0));
         assert_eq!(line.gpu.last(), Some(&((LINE + 5) as f32)));
     }
 
@@ -688,8 +727,31 @@ pub(crate) mod tests {
         let mut reused = process(1, None, 5.0);
         reused.start = 7;
         app.apply(reading_of(vec![reused]));
-        assert_eq!(app.line(1, 7).cpu, &[5.0]);
-        assert!(app.line(1, 0).cpu.is_empty());
+        assert_eq!(app.samples(&[(1, 7)], LINE).cpu, [5.0]);
+        assert!(app.samples(&[(1, 0)], LINE).cpu.is_empty());
+    }
+
+    #[test]
+    fn the_samples_of_a_group_add_up_from_the_newest_back() {
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![process(1, None, 5.0)]));
+        app.apply(reading_of(vec![
+            process(1, None, 6.0),
+            process(2, Some(1), 30.0),
+        ]));
+        let both = [(1, 0), (2, 0)];
+        assert_eq!(app.samples(&both, LINE).cpu, [5.0, 36.0]);
+        assert_eq!(app.samples(&both, 1).cpu, [36.0]);
+    }
+
+    #[test]
+    fn one_busy_tick_does_not_move_a_process_to_the_top() {
+        let mut app = App::new("host".into());
+        hold(&mut app, 30.0, 20.0, 10.0);
+        app.apply(three_roots(30.0, 20.0, 90.0));
+        assert_eq!(app.rows[0].process.pid, 1);
+        hold(&mut app, 30.0, 20.0, 90.0);
+        assert_eq!(app.rows[0].process.pid, 3);
     }
 
     fn mouse(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {
