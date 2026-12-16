@@ -18,8 +18,38 @@ pub fn next_tick(due: Instant, now: Instant) -> Instant {
     if next <= now { now + TICK } else { next }
 }
 
-/// How many CPU samples each process keeps for the sparkline in its row.
-pub const SPARK: usize = 10;
+/// How far back the samples of each process reach.
+pub const LINE_SPAN: Duration = Duration::from_secs(120);
+/// How many samples each process keeps: [`LINE_SPAN`] at the tick.
+pub const LINE: usize = (LINE_SPAN.as_millis() / TICK.as_millis()) as usize;
+
+/// The samples of one process. Each holds up to twice [`LINE`], so the oldest half goes in one
+/// move and not one sample per tick.
+#[derive(Debug, Default)]
+struct Samples {
+    cpu: Vec<f32>,
+    memory: Vec<u64>,
+    gpu: Vec<f32>,
+}
+
+/// The last [`LINE`] samples of one process, oldest first.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Line<'a> {
+    pub cpu: &'a [f32],
+    pub memory: &'a [u64],
+    pub gpu: &'a [f32],
+}
+
+fn keep<T>(samples: &mut Vec<T>, value: T) {
+    samples.push(value);
+    if samples.len() >= 2 * LINE {
+        samples.drain(..samples.len() - LINE);
+    }
+}
+
+fn recent<T>(samples: &[T]) -> &[T] {
+    &samples[samples.len().saturating_sub(LINE)..]
+}
 
 /// How far one step of the mouse wheel moves the selection.
 const WHEEL: isize = 3;
@@ -91,7 +121,7 @@ pub struct App {
     processes: Vec<Process>,
     /// The last CPU samples of each running process, oldest first, by pid and start time, so a
     /// new process that takes a used pid starts a line of its own.
-    spark: HashMap<(u32, u64), Vec<f32>>,
+    lines: HashMap<(u32, u64), Samples>,
     pub view: View,
     pub shown: Shown,
     /// Where the last frame drew each small panel, so a click can find it.
@@ -152,7 +182,7 @@ impl App {
             should_quit: false,
             history: History::new(HISTORY),
             processes: Vec::new(),
-            spark: HashMap::new(),
+            lines: HashMap::new(),
             view: View::default(),
             shown: Shown::default(),
             panel_areas: Panel::ALL.map(|panel| (panel, Rect::default())),
@@ -173,17 +203,16 @@ impl App {
     pub fn apply(&mut self, reading: Reading) {
         self.history.push(reading.sample);
         self.processes = reading.processes;
-        let mut spark = HashMap::with_capacity(self.processes.len());
+        let mut lines = HashMap::with_capacity(self.processes.len());
         for p in &self.processes {
             let key = (p.pid, p.start);
-            let mut line = self.spark.remove(&key).unwrap_or_default();
-            if line.len() == SPARK {
-                line.remove(0);
-            }
-            line.push(p.cpu);
-            spark.insert(key, line);
+            let mut samples = self.lines.remove(&key).unwrap_or_default();
+            keep(&mut samples.cpu, p.cpu);
+            keep(&mut samples.memory, p.memory);
+            keep(&mut samples.gpu, p.gpu.unwrap_or(0.0));
+            lines.insert(key, samples);
         }
-        self.spark = spark;
+        self.lines = lines;
         self.uptime = reading.uptime;
         self.load = reading.load;
         if let Mode::Confirm { pid, start, .. } = self.mode
@@ -198,9 +227,16 @@ impl App {
         self.rebuild();
     }
 
-    /// The last CPU samples of the process, oldest first.
-    pub fn cpu_line(&self, pid: u32, start: u64) -> &[f32] {
-        self.spark.get(&(pid, start)).map_or(&[], Vec::as_slice)
+    /// The samples of the last 2 minutes of the process, oldest first. A process that this app
+    /// has not seen has none.
+    pub fn line(&self, pid: u32, start: u64) -> Line<'_> {
+        self.lines
+            .get(&(pid, start))
+            .map_or_else(Line::default, |s| Line {
+                cpu: recent(&s.cpu),
+                memory: recent(&s.memory),
+                gpu: recent(&s.gpu),
+            })
     }
 
     /// Orders the rows again and keeps the selection on its process while it is listed.
@@ -628,15 +664,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn each_process_keeps_its_last_cpu_samples() {
+    fn each_process_keeps_two_minutes_of_cpu_memory_and_gpu() {
+        assert_eq!(TICK * u32::try_from(LINE).unwrap_or(0), LINE_SPAN);
         let mut app = App::new("host".into());
-        for cpu in 1..=12 {
-            app.apply(reading_of(vec![process(1, None, cpu as f32)]));
+        for n in 1..=LINE + 5 {
+            let mut p = process(1, None, n as f32);
+            p.memory = n as u64;
+            p.gpu = Some(n as f32);
+            app.apply(reading_of(vec![p]));
         }
-        let line = app.cpu_line(1, 0);
-        assert_eq!(line.len(), SPARK);
-        assert_eq!(line.first(), Some(&3.0));
-        assert_eq!(line.last(), Some(&12.0));
+        let line = app.line(1, 0);
+        assert_eq!(line.cpu.len(), LINE);
+        assert_eq!(line.cpu.first(), Some(&6.0));
+        assert_eq!(line.cpu.last(), Some(&((LINE + 5) as f32)));
+        assert_eq!(line.memory.first(), Some(&6));
+        assert_eq!(line.gpu.last(), Some(&((LINE + 5) as f32)));
     }
 
     #[test]
@@ -646,8 +688,8 @@ pub(crate) mod tests {
         let mut reused = process(1, None, 5.0);
         reused.start = 7;
         app.apply(reading_of(vec![reused]));
-        assert_eq!(app.cpu_line(1, 7), &[5.0]);
-        assert!(app.cpu_line(1, 0).is_empty());
+        assert_eq!(app.line(1, 7).cpu, &[5.0]);
+        assert!(app.line(1, 0).cpu.is_empty());
     }
 
     fn mouse(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {

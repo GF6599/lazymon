@@ -2,13 +2,15 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 
 use crate::app::App;
 use crate::theme;
 use crate::ui::units::bytes;
 use crate::ui::widgets::{braille, meter, panel};
 
+/// The graph colours from the bottom row to the top row.
+pub const GRAPH: &[Color] = &[theme::PINE, theme::FOAM];
 const LABEL: u16 = 6;
 const VALUE: u16 = 7;
 
@@ -54,7 +56,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
             .iter()
             .map(|s| share(s.mem_used, s.mem_total))
             .collect();
-        braille(buf, graph, &series, 100.0, &[theme::PINE, theme::FOAM]);
+        braille(buf, graph, &series, 100.0, GRAPH);
     }
 }
 

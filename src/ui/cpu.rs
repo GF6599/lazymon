@@ -9,7 +9,7 @@ use crate::theme;
 use crate::ui::widgets::{braille, meter, panel};
 
 /// The graph colours from the bottom row to the top row.
-const GRAPH: &[Color] = &[
+pub const GRAPH: &[Color] = &[
     theme::PINE,
     theme::FOAM,
     theme::IRIS,

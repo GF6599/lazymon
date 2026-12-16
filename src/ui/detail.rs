@@ -2,12 +2,14 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 
 use crate::app::App;
 use crate::theme;
-use crate::ui::units::span;
-use crate::ui::widgets::panel;
+use crate::ui::proc::SPARK_FLOOR;
+use crate::ui::units::{bytes, span};
+use crate::ui::widgets::{braille, panel};
+use crate::ui::{cpu, gpu, mem};
 
 /// A pane at least this tall lists the facts in two columns, a lower one puts them on one line.
 const TALL: u16 = 12;
@@ -15,6 +17,46 @@ const TALL: u16 = 12;
 const COMMAND_LINES: usize = 3;
 /// The cells of a fact label in a tall pane.
 const LABEL: u16 = 10;
+/// The rows of the memory and of the GPU graph in a tall pane, each with its label.
+const SMALL_GRAPH: u16 = 3;
+
+/// One graph of the pane: a label with the current figure over the samples.
+struct Graph<'a> {
+    label: String,
+    colour: Color,
+    samples: Vec<f32>,
+    /// The lowest top of the scale. Each graph scales to its own peak above it.
+    floor: f32,
+    colours: &'a [Color],
+}
+
+impl Graph<'_> {
+    fn draw(&self, buf: &mut Buffer, area: Rect, note: &str) {
+        if area.height == 0 {
+            return;
+        }
+        buf.set_stringn(
+            area.x,
+            area.y,
+            &self.label,
+            usize::from(area.width),
+            Style::new().fg(self.colour),
+        );
+        let used = u16::try_from(self.label.chars().count()).unwrap_or(u16::MAX);
+        let wanted = u16::try_from(note.chars().count()).unwrap_or(u16::MAX);
+        if !note.is_empty() && used + wanted + 2 <= area.width {
+            buf.set_string(
+                area.right() - wanted,
+                area.y,
+                note,
+                Style::new().fg(theme::MUTED),
+            );
+        }
+        let top = self.samples.iter().fold(self.floor, |a, b| a.max(*b));
+        let graph = Rect::new(area.x, area.y + 1, area.width, area.height - 1);
+        braille(buf, graph, &self.samples, top, self.colours);
+    }
+}
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
     let Some(row) = app.rows.get(app.selected) else {
@@ -48,6 +90,38 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
         .filter(|c| !c.is_empty())
         .unwrap_or("-");
 
+    let line_of = app.line(process.pid, process.start);
+    let cpu_graph = Graph {
+        label: format!("cpu {:.1}%", process.cpu),
+        colour: cpu::level(process.cpu),
+        samples: line_of.cpu.to_vec(),
+        floor: SPARK_FLOOR,
+        colours: cpu::GRAPH,
+    };
+    let mem_graph = Graph {
+        label: format!(
+            "mem {}",
+            if process.memory == 0 {
+                dash()
+            } else {
+                bytes(process.memory)
+            }
+        ),
+        colour: theme::FOAM,
+        samples: line_of.memory.iter().map(|m| *m as f32).collect(),
+        floor: 1.0,
+        colours: mem::GRAPH,
+    };
+    let gpu_graph = Graph {
+        label: process
+            .gpu
+            .map_or_else(|| "gpu -".to_owned(), |g| format!("gpu {g:.1}%")),
+        colour: theme::LEAF,
+        samples: line_of.gpu.to_vec(),
+        floor: SPARK_FLOOR,
+        colours: gpu::GRAPH,
+    };
+
     let width = usize::from(inner.width);
     let mut y = inner.y;
     let mut line = |buf: &mut Buffer, text: &str, style: Style| {
@@ -64,6 +138,27 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
         let facts =
             format!("parent {parent} · {user} · up {started} · {threads} threads · {cpu_time} cpu");
         line(buf, &facts, Style::new().fg(theme::SUBTLE));
+        let rest = Rect::new(inner.x, y, inner.width, inner.bottom().saturating_sub(y));
+        if rest.height >= 2 {
+            let half = rest.width / 2;
+            cpu_graph.draw(
+                buf,
+                Rect {
+                    width: half - 1,
+                    ..rest
+                },
+                "",
+            );
+            mem_graph.draw(
+                buf,
+                Rect {
+                    x: rest.x + half,
+                    width: rest.width - half,
+                    ..rest
+                },
+                "",
+            );
+        }
         return;
     }
     let chars: Vec<char> = command.chars().collect();
@@ -80,6 +175,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
         ("state", state),
     ];
     let column = inner.width / 2;
+    let facts_y = y;
     for (n, (label, value)) in (0..).zip(facts) {
         let (col, at) = (n / 3, y + n % 3);
         if at >= inner.bottom() {
@@ -95,6 +191,42 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
             Style::new().fg(theme::SUBTLE),
         );
         buf.set_stringn(x + LABEL, at, value, room, Style::new().fg(theme::TEXT));
+    }
+    // The graphs start one row under the facts.
+    let top = facts_y + 4;
+    let rest = Rect::new(
+        inner.x,
+        top,
+        inner.width,
+        inner.bottom().saturating_sub(top),
+    );
+    let note = format!("last {} min", crate::app::LINE_SPAN.as_secs() / 60);
+    if rest.height >= 2 * SMALL_GRAPH + 2 {
+        let cpu_rows = rest.height - 2 * SMALL_GRAPH;
+        cpu_graph.draw(
+            buf,
+            Rect {
+                height: cpu_rows,
+                ..rest
+            },
+            &note,
+        );
+        let mem_area = Rect {
+            y: rest.y + cpu_rows,
+            height: SMALL_GRAPH,
+            ..rest
+        };
+        mem_graph.draw(buf, mem_area, "");
+        gpu_graph.draw(
+            buf,
+            Rect {
+                y: mem_area.bottom(),
+                ..mem_area
+            },
+            "",
+        );
+    } else if rest.height >= 2 {
+        cpu_graph.draw(buf, rest, &note);
     }
 }
 
@@ -114,7 +246,9 @@ mod tests {
         child.name = "VirtualMachine".into();
         let mut root = process(1, None, 0.0);
         root.name = "launchd".into();
-        app.apply(reading_of(vec![root, child]));
+        for _ in 0..20 {
+            app.apply(reading_of(vec![root.clone(), child.clone()]));
+        }
         app.selected = 1;
         if detail {
             app.detail = Some((
@@ -172,6 +306,32 @@ mod tests {
             facts.contains("parent 1 launchd · dev · up 2d 16h · 27 threads · 1d 14h cpu"),
             "{facts}"
         );
+    }
+
+    fn has_braille(text: &str) -> bool {
+        text.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))
+    }
+
+    #[test]
+    fn a_side_pane_graphs_the_cpu_memory_and_gpu_of_the_last_two_minutes() {
+        let buf = drawn(&app_on_child(true), 64, 23);
+        let shown = text(&buf);
+        for part in ["cpu 195.3%", "last 2 min", "mem 1.0M", "gpu 0.0%"] {
+            assert!(shown.contains(part), "{part} in\n{shown}");
+        }
+        let graph: String = (9..14).map(|y| row(&buf, y)).collect();
+        assert!(has_braille(&graph), "{shown}");
+    }
+
+    #[test]
+    fn a_strip_graphs_the_cpu_and_the_memory_side_by_side() {
+        let buf = drawn(&app_on_child(true), 80, 9);
+        let label = row(&buf, 4);
+        assert!(
+            label.contains("cpu 195.3%") && label.contains("mem 1.0M"),
+            "{label}"
+        );
+        assert!(has_braille(&row(&buf, 5)), "{}", text(&buf));
     }
 
     #[test]
