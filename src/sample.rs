@@ -1,6 +1,6 @@
 //! Reads the machine once per tick and keeps the history that the graphs draw.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -48,6 +48,9 @@ pub struct Process {
     pub name: String,
     pub user: String,
     pub cpu: f32,
+    /// The share of the GPU, 0 to 100 and more when work on several queues overlaps. `None`
+    /// where the system gives no GPU time per process.
+    pub gpu: Option<f32>,
     pub memory: u64,
     /// Seconds from the epoch to the start. With the pid it names one process, because the
     /// system gives the pid of an ended process to a new one.
@@ -101,6 +104,8 @@ pub struct Sampler {
     disk: PathBuf,
     disk_name: String,
     cpu_name: String,
+    /// The GPU time of each process at the last reading, from [`crate::gpu::times`].
+    gpu_times: Option<HashMap<u32, u64>>,
     last: Instant,
 }
 
@@ -151,6 +156,7 @@ impl Sampler {
             disk,
             disk_name,
             cpu_name,
+            gpu_times: crate::gpu::times(),
             last: Instant::now(),
         })
     }
@@ -198,6 +204,15 @@ impl Sampler {
         let usage = disk.map(|d| d.usage()).unwrap_or_default();
         let (disk_total, disk_free) =
             disk.map_or((0, 0), |d| (d.total_space(), d.available_space()));
+        let gpu_times = crate::gpu::times();
+        // With no earlier times, the whole time of each process would count as this tick.
+        let gpu_shares = gpu_times.as_ref().map(|now| {
+            self.gpu_times
+                .as_ref()
+                .map(|before| crate::gpu::shares(now, before, elapsed))
+                .unwrap_or_default()
+        });
+        self.gpu_times = gpu_times;
         let system = &mut self.system;
         system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
         system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram().with_swap());
@@ -223,6 +238,9 @@ impl Sampler {
                         .map_or_else(|| (**id).to_string(), |user| printable(user.name()))
                 }),
                 cpu: p.cpu_usage(),
+                gpu: gpu_shares
+                    .as_ref()
+                    .map(|shares| shares.get(&p.pid().as_u32()).copied().unwrap_or(0.0)),
                 memory: p.memory(),
                 start: p.start_time(),
             })
@@ -298,6 +316,16 @@ mod tests {
         assert!(me.memory > 0);
         assert!(me.parent.is_some());
         assert!(!me.user.is_empty());
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn a_reading_gives_each_process_a_gpu_share_on_apple_silicon() {
+        let reading = read_after_one_interval();
+        for process in &reading.processes {
+            let share = process.gpu.expect("a GPU share");
+            assert!(share >= 0.0, "{}: {share}", process.name);
+        }
     }
 
     #[test]
