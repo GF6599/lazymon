@@ -626,7 +626,13 @@ impl App {
             Mode::Filter => self.on_filter_key(key.code),
             Mode::Confirm { pid, start, .. } => {
                 if key.code == KeyCode::Char('y') {
-                    self.kill = Some((pid, start));
+                    if start == 0 {
+                        self.notice = Some(format!("cannot end {pid}: start time unavailable"));
+                    } else if pid == std::process::id() {
+                        self.should_quit = true;
+                    } else {
+                        self.kill = Some((pid, start));
+                    }
                 }
                 self.mode = Mode::Browse;
             }
@@ -884,21 +890,49 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_hidden_start_refuses_the_confirmed_signal() {
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![process(42, None, 5.0)]));
+        press_char(&mut app, 'd');
+        press_char(&mut app, 'y');
+        assert_eq!(app.kill, None);
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("start time"))
+        );
+    }
+
+    #[test]
+    fn confirming_the_monitor_itself_quits() {
+        let mut app = App::new("host".into());
+        let mut monitor = process(std::process::id(), None, 5.0);
+        monitor.start = 100;
+        app.apply(reading_of(vec![monitor]));
+        press_char(&mut app, 'd');
+        press_char(&mut app, 'y');
+        assert!(app.should_quit);
+        assert_eq!(app.kill, None);
+    }
+
+    #[test]
     fn d_asks_and_y_ends_the_selected_process() {
         let mut app = App::new("host".into());
-        app.apply(three_roots(30.0, 20.0, 10.0));
+        let mut reading = three_roots(30.0, 20.0, 10.0);
+        reading.processes[1].start = 42;
+        app.apply(reading);
         press(&mut app, KeyCode::Down, KeyModifiers::NONE);
         press_char(&mut app, 'd');
         assert_eq!(
             app.mode,
             Mode::Confirm {
                 pid: 2,
-                start: 0,
+                start: 42,
                 name: "p2".into()
             }
         );
         press_char(&mut app, 'y');
-        assert_eq!(app.kill, Some((2, 0)));
+        assert_eq!(app.kill, Some((2, 42)));
         assert_eq!(app.mode, Mode::Browse);
     }
 

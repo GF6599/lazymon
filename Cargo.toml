@@ -8,6 +8,7 @@ description = "A terminal system monitor for CPU, memory, processes, network, di
 [dependencies]
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 crossterm = "0.29"
+signal-hook = { version = "=0.3.18", default-features = false }
 sysinfo = { version = "0.40", default-features = false, features = ["disk", "network", "system", "user"] }
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 

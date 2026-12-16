@@ -80,7 +80,7 @@ A file with an unknown theme or an unknown key stops lazytop at startup with a m
 - **Reading back.** A graph pane that you read back shows all its figures as they were at that moment, such as the meters of the cores, and the title says how long ago it was. The pane stays on the moment while new samples arrive, and the moment goes with you to another graph. The process list keeps no past, so a return to it ends the moment.
 - **Disk.** On macOS the panel follows the data volume, where your files live, and not the sealed system volume at `/`.
 - **GPU.** The figures come from the I/O registry through `ioreg`, which needs no root. Apple does not document those keys, so when a macOS release drops them the panel shows `unavailable` and the rest of lazytop works. The `gpu%` of a process comes from the same registry: the GPU time of its queues over the last tick. Work on several queues can overlap, so one process can pass 100. Where the registry lists no GPU clients, the column shows `-`.
-- **Ending a process.** `d` acts on the one process whose pid the row shows, never on a group. `d` and `y` send SIGTERM through `/bin/kill`. lazytop checks the start time of the process first, so it never signals a new process that took the same pid while the prompt was open. A process of another user needs more rights than lazytop has, and the bottom row shows the refusal.
+- **Ending a process.** Press `d` on a process row. After you confirm with `y`, lazytop checks the start time of the selected process and asks `/bin/kill` to send SIGTERM to its pid. It refuses the request if the start time is unknown or has changed. The check and signal are separate operations. The system can reuse the pid between them, and the reported start time has one-second precision. Confirming termination of lazytop itself quits the monitor. The bottom row shows a permission refusal.
 - **Names.** A process picks its own name, so lazytop shows each control character in a name as `?`. An escape sequence in a name cannot reach your terminal.
 
 The box and braille characters look best in a terminal that draws them itself, such as Ghostty.
@@ -94,4 +94,4 @@ just demo     # record doc/demo.gif from demo.tape, with vhs and ttyd
 just ship     # build a release binary and install it to ~/self-made-bin
 ```
 
-`just tools` installs the cargo-deny version that the gate uses. The tests read the real machine where they can, such as the cores, the memory and this test process in the process list. The GPU parsers read recorded `ioreg` samples, because GPU load cannot be held still for a test.
+`just tools` installs the cargo-deny version that the gate uses. The terminal cleanup test uses Ruby and its standard PTY library. The tests read the real machine where they can, such as the cores, the memory and this test process in the process list. The GPU parsers read recorded `ioreg` samples, because GPU load cannot be held still for a test.
