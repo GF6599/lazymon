@@ -46,7 +46,15 @@ fn run() -> std::io::Result<()> {
             ));
         }
     };
+    // ratatui's panic hook leaves raw mode and the alternate screen only, so this one turns the
+    // mouse capture off before it.
+    let restore_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        release_mouse();
+        restore_hook(info);
+    }));
     let result = (|| -> std::io::Result<()> {
+        crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture)?;
         let host = sysinfo::System::host_name().unwrap_or_else(|_| "localhost".into());
         let mut app = app::App::new(host);
         app.cpu_name = sampler.cpu_name().to_owned();
@@ -55,11 +63,12 @@ fn run() -> std::io::Result<()> {
         let mut next = Instant::now() + app::TICK;
         loop {
             terminal.draw(|frame| ui::draw(frame, &mut app))?;
-            if event::poll(next.saturating_duration_since(Instant::now()))?
-                && let Event::Key(key) = event::read()?
-                && key.kind == KeyEventKind::Press
-            {
-                app.on_key(key);
+            if event::poll(next.saturating_duration_since(Instant::now()))? {
+                match event::read()? {
+                    Event::Key(key) if key.kind == KeyEventKind::Press => app.on_key(key),
+                    Event::Mouse(mouse) => app.on_mouse(mouse),
+                    _ => {}
+                }
                 if let Some((pid, start)) = app.kill.take() {
                     app.notice = Some(if !sampler.is_running(pid, start) {
                         format!("{pid} ended before the signal")
@@ -80,6 +89,13 @@ fn run() -> std::io::Result<()> {
             }
         }
     })();
+    release_mouse();
     ratatui::restore();
     result
+}
+
+/// Turns the mouse capture off. A failure is ignored: the caller is already leaving, and the
+/// error that made it leave is the one worth reporting.
+fn release_mouse() {
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture);
 }

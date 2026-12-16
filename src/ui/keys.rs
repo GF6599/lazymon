@@ -79,6 +79,11 @@ pub const KEYS: &[Key] = &[
         hint: Some(("1-5", "panels")),
     },
     Key {
+        keys: "Mouse",
+        action: "Wheel to move, click a row to select it, click a panel title to hide it",
+        hint: None,
+    },
+    Key {
         keys: "?",
         action: "Show this list",
         hint: Some(("?", "keys")),

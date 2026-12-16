@@ -18,7 +18,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::Block;
 
-use crate::app::App;
+use crate::app::{App, Panel};
 use crate::theme;
 
 /// How a panel that only reads the state draws itself.
@@ -29,6 +29,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     frame.render_widget(Block::new().style(Style::new().bg(theme::BASE)), area);
     chrome::top(frame, area, app);
     let areas = layout::split(area, app.shown);
+    app.proc_area = areas.proc;
+    app.panel_areas = [
+        (Panel::Cpu, areas.cpu),
+        (Panel::Mem, areas.mem),
+        (Panel::Net, areas.net),
+        (Panel::Disk, areas.disk),
+        (Panel::Gpu, areas.gpu),
+    ];
     let buf = frame.buffer_mut();
     let small: [(Rect, Draw); 5] = [
         (areas.cpu, cpu::draw),
