@@ -5,6 +5,10 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT"
 description = "A terminal system monitor for CPU, memory, processes, network, disk and GPU"
+repository = "https://github.com/GF6599/lazymon"
+homepage = "https://github.com/GF6599/lazymon"
+# Released as archives and a Homebrew cask, not on crates.io.
+publish = false
 
 [dependencies]
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
