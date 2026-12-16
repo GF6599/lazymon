@@ -60,9 +60,6 @@ fn add<T: Copy>(sum: &mut [f32], values: &[T], number: fn(T) -> f32) {
 /// How far one step of the mouse wheel moves the selection.
 const WHEEL: isize = 3;
 
-/// How far Page Up and Page Down move the selection.
-const PAGE: isize = 10;
-
 /// A panel that the number keys show or hide. The process panel always shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -145,6 +142,8 @@ pub struct App {
     /// The first row the proc panel shows. The panel keeps the selection in view.
     pub proc_offset: usize,
     pub mode: Mode,
+    /// Whether the last key was the first `g` of `gg`.
+    go: bool,
     /// The pid and start time of a process the reader confirmed to end. The loop checks that
     /// the process still runs, sends the signal and clears it.
     pub kill: Option<(u32, u64)>,
@@ -199,6 +198,7 @@ impl App {
             followed: None,
             proc_offset: 0,
             mode: Mode::default(),
+            go: false,
             kill: None,
             detail: None,
             notice: None,
@@ -324,6 +324,63 @@ impl App {
         self.select(self.selected.saturating_add_signed(rows));
     }
 
+    /// How many rows the list shows: the panel without its frame and the column names.
+    fn page(&self) -> isize {
+        isize::try_from(self.proc_area.height.saturating_sub(3).max(1)).unwrap_or(1)
+    }
+
+    /// Selects the top row and keeps it selected when the order changes.
+    fn select_top(&mut self) {
+        self.selected = 0;
+        self.followed = None;
+    }
+
+    /// Whether rows under the selected one belong to it.
+    fn is_open(&self) -> bool {
+        let Some(row) = self.rows.get(self.selected) else {
+            return false;
+        };
+        let below = self.rows.get(self.selected + 1);
+        // The line that shuts the rest again stands under the rows it opened, and has no members.
+        row.members.is_empty() || below.is_some_and(|next| next.depth() > row.depth())
+    }
+
+    /// Opens the selected group, unless it is open or has nothing to open.
+    fn open(&mut self) {
+        let Some(row) = self.rows.get(self.selected) else {
+            return;
+        };
+        if row.members.len() > 1 && !self.is_open() {
+            self.toggle();
+        }
+    }
+
+    /// Shuts the selected group. A row with nothing to shut moves the selection to its parent.
+    fn shut(&mut self) {
+        if self.is_open() {
+            self.toggle();
+            return;
+        }
+        let above = self.rows.iter().take(self.selected);
+        let Some(depth) = self.rows.get(self.selected).map(Row::depth) else {
+            return;
+        };
+        if let Some(parent) = above.enumerate().rev().find(|(_, row)| row.depth() < depth) {
+            self.select(parent.0);
+        }
+    }
+
+    /// Opens the selected group when it is shut, and shuts it when it is open.
+    fn toggle(&mut self) {
+        if let Some(row) = self.rows.get(self.selected) {
+            let key = row.key.clone();
+            if !self.view.toggled.remove(&key) {
+                self.view.toggled.insert(key);
+            }
+            self.rebuild();
+        }
+    }
+
     /// The wheel moves the selection, a click on a process row selects it, and a click on the
     /// title row of a small panel hides that panel. A click closes the key list.
     pub fn on_mouse(&mut self, event: MouseEvent) {
@@ -371,7 +428,9 @@ impl App {
             self.should_quit = true;
             return;
         }
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
         match self.mode.clone() {
+            Mode::Filter if control => self.on_filter_control(key.code),
             Mode::Filter => self.on_filter_key(key.code),
             Mode::Confirm { pid, start, .. } => {
                 if key.code == KeyCode::Char('y') {
@@ -380,8 +439,22 @@ impl App {
                 self.mode = Mode::Browse;
             }
             Mode::Help => self.mode = Mode::Browse,
+            Mode::Browse if control => self.on_browse_control(key.code),
             Mode::Browse => self.on_browse_key(key.code),
         }
+    }
+
+    fn on_filter_control(&mut self, code: KeyCode) {
+        let filter = &mut self.view.filter;
+        match code {
+            KeyCode::Char('u') => filter.clear(),
+            KeyCode::Char('w') => {
+                let rest = filter.trim_end().rfind(' ').map_or(0, |space| space + 1);
+                filter.truncate(rest);
+            }
+            _ => return,
+        }
+        self.rebuild();
     }
 
     fn on_filter_key(&mut self, code: KeyCode) {
@@ -400,19 +473,33 @@ impl App {
         self.rebuild();
     }
 
+    fn on_browse_control(&mut self, code: KeyCode) {
+        self.notice = None;
+        self.go = false;
+        match code {
+            KeyCode::Char('d') => self.move_by((self.page() / 2).max(1)),
+            KeyCode::Char('u') => self.move_by(-(self.page() / 2).max(1)),
+            KeyCode::Char('f') => self.move_by(self.page()),
+            KeyCode::Char('b') => self.move_by(-self.page()),
+            _ => {}
+        }
+    }
+
     fn on_browse_key(&mut self, code: KeyCode) {
         self.notice = None;
+        let go = std::mem::take(&mut self.go);
         match code {
             KeyCode::Char('q') => self.should_quit = true,
-            KeyCode::Down => self.move_by(1),
-            KeyCode::Up => self.move_by(-1),
-            KeyCode::PageDown => self.move_by(PAGE),
-            KeyCode::PageUp => self.move_by(-PAGE),
-            KeyCode::Home => {
-                self.selected = 0;
-                self.followed = None;
-            }
-            KeyCode::End => self.select(self.rows.len().saturating_sub(1)),
+            KeyCode::Char('j') | KeyCode::Down => self.move_by(1),
+            KeyCode::Char('k') | KeyCode::Up => self.move_by(-1),
+            KeyCode::Char('l') | KeyCode::Right => self.open(),
+            KeyCode::Char('h') | KeyCode::Left => self.shut(),
+            KeyCode::PageDown => self.move_by(self.page()),
+            KeyCode::PageUp => self.move_by(-self.page()),
+            KeyCode::Char('g') if go => self.select_top(),
+            KeyCode::Char('g') => self.go = true,
+            KeyCode::Home => self.select_top(),
+            KeyCode::Char('G') | KeyCode::End => self.select(self.rows.len().saturating_sub(1)),
             KeyCode::Char('/') => self.mode = Mode::Filter,
             KeyCode::Char('?') => self.mode = Mode::Help,
             KeyCode::Char(c @ '1'..='5') => {
@@ -431,7 +518,7 @@ impl App {
                 self.view.shape = self.view.shape.next();
                 self.rebuild();
             }
-            KeyCode::Char('k') => {
+            KeyCode::Char('d') => {
                 let row = self.rows.get(self.selected);
                 if let Some(process) = row.and_then(|row| row.process.as_ref()) {
                     self.mode = Mode::Confirm {
@@ -443,15 +530,7 @@ impl App {
                     self.notice = Some("this row is not one process".into());
                 }
             }
-            KeyCode::Enter => {
-                if let Some(row) = self.rows.get(self.selected) {
-                    let key = row.key.clone();
-                    if !self.view.toggled.remove(&key) {
-                        self.view.toggled.insert(key);
-                    }
-                    self.rebuild();
-                }
-            }
+            KeyCode::Enter => self.toggle(),
             _ => {}
         }
     }
@@ -564,11 +643,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn k_asks_and_y_ends_the_selected_process() {
+    fn d_asks_and_y_ends_the_selected_process() {
         let mut app = App::new("host".into());
         app.apply(three_roots(30.0, 20.0, 10.0));
         press(&mut app, KeyCode::Down, KeyModifiers::NONE);
-        press_char(&mut app, 'k');
+        press_char(&mut app, 'd');
         assert_eq!(
             app.mode,
             Mode::Confirm {
@@ -586,7 +665,7 @@ pub(crate) mod tests {
     fn a_reading_without_the_asked_process_withdraws_the_question() {
         let mut app = App::new("host".into());
         app.apply(three_roots(30.0, 20.0, 10.0));
-        press_char(&mut app, 'k');
+        press_char(&mut app, 'd');
         let mut reused = process(1, None, 30.0);
         reused.start = 99;
         app.apply(reading_of(vec![reused]));
@@ -622,7 +701,7 @@ pub(crate) mod tests {
     fn any_other_key_than_y_keeps_the_process() {
         let mut app = App::new("host".into());
         app.apply(three_roots(30.0, 20.0, 10.0));
-        press_char(&mut app, 'k');
+        press_char(&mut app, 'd');
         press_char(&mut app, 'n');
         assert_eq!(app.kill, None);
         assert_eq!(app.mode, Mode::Browse);
@@ -820,7 +899,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn k_never_asks_to_end_a_row_of_several_processes() {
+    fn d_never_asks_to_end_a_row_of_several_processes() {
         let mut app = App::new("host".into());
         app.apply(reading_of(vec![
             process(1, None, 5.0),
@@ -829,7 +908,7 @@ pub(crate) mod tests {
         ]));
         press(&mut app, KeyCode::End, KeyModifiers::NONE);
         assert_eq!(app.rows[app.selected].name, "+2 more");
-        press_char(&mut app, 'k');
+        press_char(&mut app, 'd');
         assert_eq!(app.mode, Mode::Browse);
         assert!(app.notice.is_some());
     }
@@ -911,6 +990,101 @@ pub(crate) mod tests {
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 5);
         assert_eq!(app.mode, Mode::Browse);
         assert!(app.shown.has(Panel::Mem));
+    }
+
+    #[test]
+    fn vim_keys_move_the_selection() {
+        let mut app = App::new("host".into());
+        app.apply(many_roots(40));
+        app.proc_area = Rect::new(0, 10, 120, 23);
+        for (key, pid) in [('j', 2), ('j', 3), ('k', 2), ('G', 40)] {
+            press_char(&mut app, key);
+            assert_eq!(selected_pid(&app), pid, "{key}");
+        }
+        press_char(&mut app, 'g');
+        assert_eq!(selected_pid(&app), 40);
+        press_char(&mut app, 'g');
+        assert_eq!(selected_pid(&app), 1);
+        // The frame and the column names take 3 of the 23 rows, so half a page is 10 rows.
+        for (key, pid) in [('d', 11), ('d', 21), ('u', 11), ('f', 31), ('b', 11)] {
+            press(&mut app, KeyCode::Char(key), KeyModifiers::CONTROL);
+            assert_eq!(selected_pid(&app), pid, "ctrl-{key}");
+        }
+        assert_eq!(app.mode, Mode::Browse);
+    }
+
+    #[test]
+    fn a_g_before_another_key_changes_nothing() {
+        let mut app = App::new("host".into());
+        app.apply(three_roots(30.0, 20.0, 10.0));
+        for key in ['j', 'g', 'j', 'g'] {
+            press_char(&mut app, key);
+        }
+        assert_eq!(selected_pid(&app), 3);
+    }
+
+    fn family() -> App {
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![
+            process(1, None, 5.0),
+            process(2, Some(1), 9.0),
+            process(3, Some(2), 8.0),
+            process(4, Some(1), 7.0),
+        ]));
+        app
+    }
+
+    #[test]
+    fn h_shuts_a_group_then_climbs_to_its_parent_and_l_opens_it() {
+        let mut app = family();
+        let pids = |app: &App| -> Vec<u32> {
+            let found = app.rows.iter().filter_map(|row| row.process.as_ref());
+            found.map(|p| p.pid).collect()
+        };
+        assert_eq!(pids(&app), [1, 2, 3, 4]);
+        press_char(&mut app, 'j');
+        press_char(&mut app, 'h');
+        assert_eq!((pids(&app), selected_pid(&app)), (vec![1, 2, 4], 2));
+        press_char(&mut app, 'l');
+        assert_eq!((pids(&app), selected_pid(&app)), (vec![1, 2, 3, 4], 2));
+        press_char(&mut app, 'l');
+        assert_eq!(pids(&app), [1, 2, 3, 4]);
+        press_char(&mut app, 'G');
+        assert_eq!(selected_pid(&app), 4);
+        press_char(&mut app, 'h');
+        assert_eq!((pids(&app), selected_pid(&app)), (vec![1, 2, 3, 4], 1));
+    }
+
+    #[test]
+    fn l_opens_the_line_of_the_rest_and_h_shuts_it() {
+        let mut app = App::new("host".into());
+        app.apply(reading_of(vec![
+            process(1, None, 5.0),
+            process(2, None, 0.0),
+            process(3, None, 0.0),
+        ]));
+        press_char(&mut app, 'G');
+        press_char(&mut app, 'l');
+        assert_eq!(app.rows.len(), 4);
+        assert_eq!(app.rows[app.selected].key, Key::Rest);
+        press_char(&mut app, 'l');
+        assert_eq!(app.rows.len(), 4);
+        press_char(&mut app, 'h');
+        assert_eq!(app.rows.len(), 2);
+    }
+
+    #[test]
+    fn control_w_takes_a_word_from_the_filter_and_control_u_clears_it() {
+        let mut app = App::new("host".into());
+        for key in "/web kit".chars() {
+            press_char(&mut app, key);
+        }
+        press(&mut app, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(app.view.filter, "web ");
+        press(&mut app, KeyCode::Char('x'), KeyModifiers::CONTROL);
+        assert_eq!(app.view.filter, "web ");
+        press(&mut app, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert_eq!((app.view.filter.as_str(), &app.mode), ("", &Mode::Filter));
     }
 
     #[test]
