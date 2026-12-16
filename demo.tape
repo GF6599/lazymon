@@ -10,53 +10,72 @@ Set Height 860
 Set Theme "Rose Pine"
 Set Framerate 24
 Set TypingSpeed 120ms
+# T saves the theme, so the demo gets a config folder of its own.
+Env XDG_CONFIG_HOME "target/demo-config"
 
 Type "./target/release/lazytop"
 Enter
 # The graphs fill from the right, one sample every 500 ms.
-Sleep 8s
+Sleep 12s
 Screenshot .tmp/demo-start.png
 
 Type "/ghostty"
 Sleep 1.5s
-Screenshot .tmp/demo-filter.png
 Enter
 Down 1
 Up 5
 Sleep 500ms
 Escape
-Sleep 2s
-Screenshot .tmp/demo-detail.png
-Type "s"
 Sleep 1.5s
 Type "t"
 Sleep 2s
 Screenshot .tmp/demo-apps.png
 Type "t"
 Sleep 1.5s
-Screenshot .tmp/demo-list.png
 Type "t"
-Type "s"
-Type "s"
-Type "s"
-Type "s"
 Sleep 1s
-Type "k"
+Type "d"
 Sleep 1.5s
 Screenshot .tmp/demo-kill.png
 Type "n"
-Sleep 1s
-Type "?"
-Sleep 2s
-Screenshot .tmp/demo-keys.png
-Type "x"
 Sleep 500ms
-Type "3"
-Type "4"
-Sleep 2s
-Screenshot .tmp/demo-panels.png
-Type "3"
-Type "4"
+
+Type "1"
 Sleep 1s
+Type@250ms "hhhhhh"
+Sleep 1.5s
+Screenshot .tmp/demo-back.png
+Ctrl+W
+Type "j"
+Sleep 1s
+Type "z"
+Sleep 2s
+Screenshot .tmp/demo-zoom.png
+Escape
+Sleep 500ms
+Type "x"
+Sleep 1.5s
+Screenshot .tmp/demo-hidden.png
+Type "2"
+Sleep 500ms
+Escape
+Sleep 500ms
+Type "?"
+Sleep 2.5s
+Screenshot .tmp/demo-keys.png
+Type "?"
+Sleep 500ms
+
+Type "T"
+Sleep 1.5s
+Type "T"
+Sleep 1.5s
+Type "T"
+Sleep 1.5s
+Screenshot .tmp/demo-theme.png
+Type "T"
+Sleep 1.5s
+Type "T"
+Sleep 1.5s
 Type "q"
 Sleep 500ms

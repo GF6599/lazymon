@@ -20,20 +20,53 @@ lazytop is built and tested on macOS. The GPU panel reads Apple silicon only, an
 lazytop
 ```
 
-The screen redraws every 500 ms. The bottom row names the keys for what you are doing, and `?` lists every key.
+The screen redraws every 500 ms. Each pane has a number in its title, and one pane has the keys: its number sits in a gold bracket. The bottom row names that pane and the keys that act in it, and `?` lists every key.
+
+In every pane:
 
 | Key | Action |
 |---|---|
-| `Up` / `Down`, `PageUp` / `PageDown` | Move the selection a row, or 10 rows |
-| `Home` / `End` | Go to the first or the last process |
+| `1` to `7` | Go to a pane by its number. A hidden pane shows again |
+| `Ctrl-w`, then `h` `j` `k` `l` | Go to the pane on that side |
+| `Tab` / `Shift-Tab` | Go to the next or the previous pane |
+| `z` | Give the pane the whole screen, or give it back. The zoom moves with the keys to another pane |
+| `x` | Hide the pane. The top row names the hidden ones with their numbers |
 | `/` | Type a filter. `Enter` keeps it, `Esc` clears it |
 | `s` | Sort by the next column: cpu, gpu, mem, pid, name |
 | `t` | Go to the next layout: tree, apps, list |
-| `Enter` | Open or close the selected group, or the `+N more` line |
-| `k` | End the selected process, after you answer `y` |
-| `1` to `5` | Show or hide the cpu, mem, net, disk or gpu panel. The process tree takes the rows |
-| Mouse | The wheel moves the selection, a click selects a row, and a click on the title of a small panel hides it. Hold `Shift` to select text in most terminals, Ghostty too |
+| `T` | Go to the next theme |
+| `Esc` | End the zoom, then go back to the process list, then clear the filter |
 | `q`, `Ctrl-C` | Quit |
+
+In the process list, and in the detail pane that follows it:
+
+| Key | Action |
+|---|---|
+| `j` / `k` | Move the selection a row |
+| `h` / `l` | Shut or open the selected group. `h` on a shut one goes to its parent |
+| `Enter` | Open or shut the selected group, or the `+N more` line |
+| `gg` / `G` | Go to the first or the last row |
+| `Ctrl-d` / `Ctrl-u`, `Ctrl-f` / `Ctrl-b` | Move half a page, or a page |
+| `d` | End the selected process, after you answer `y` |
+
+In the graphs:
+
+| Key | Action |
+|---|---|
+| `h` / `l` | Read the graph back in time, or forward to now |
+| `b` / `w` | The same in steps of 10 seconds |
+
+The arrow keys work as `h` `j` `k` `l`, and `PageUp`, `PageDown`, `Home` and `End` move the selection too. Those keys help in a multiplexer that takes `Ctrl-b` as its prefix, such as tmux with its default keys. The mouse wheel moves the selection, and a click goes to a pane and selects the row under it. Hold `Shift` to select text in most terminals, Ghostty too.
+
+## Themes
+
+`T` goes through `rose-pine`, which is the default, `catppuccin-mocha`, `tokyo-night`, `gruvbox-dark` and `nord`. lazytop saves the choice in `~/.config/lazytop/config.toml`, or under `$XDG_CONFIG_HOME` when that is set:
+
+```toml
+theme = "nord"
+```
+
+A file with an unknown theme or an unknown key stops lazytop at startup with a message that names the problem.
 
 ## How it reads the machine
 
@@ -44,12 +77,13 @@ The screen redraws every 500 ms. The bottom row names the keys for what you are 
 - **Processes of other users.** macOS hides about a quarter of the processes from a normal user, such as `WindowServer`. lazytop reads those through `ps` every 2 seconds, so their CPU moves more slowly than the rest.
 - **Selection.** The top row stays selected until you move. After a move, the selection follows its process when the order or the layout changes. When the process goes quiet, the line that holds it is selected until it is busy again.
 - **Detail pane.** The pane shows the totals of the selected group, then its process alone: its command line, parent, user, run time, CPU time, thread count and state, and graphs of its CPU, memory and GPU over the last 2 minutes. lazytop keeps those 2 minutes for every process, so the graphs show what they have as soon as you select a row. A wide screen puts the pane right of the tree, and a narrow one puts it under the tree when the tree keeps 10 rows. sysinfo gives a thread count on Linux only, so lazytop asks `ps` for the selected process. macOS hides the times and the command of some system processes, such as `launchd`, and the pane shows `-` for them.
+- **Reading back.** A graph pane that you read back shows all its figures as they were at that moment, such as the meters of the cores, and the title says how long ago it was. The pane stays on the moment while new samples arrive, and the moment goes with you to another graph. The process list keeps no past, so a return to it ends the moment.
 - **Disk.** On macOS the panel follows the data volume, where your files live, and not the sealed system volume at `/`.
 - **GPU.** The figures come from the I/O registry through `ioreg`, which needs no root. Apple does not document those keys, so when a macOS release drops them the panel shows `unavailable` and the rest of lazytop works. The `gpu%` of a process comes from the same registry: the GPU time of its queues over the last tick. Work on several queues can overlap, so one process can pass 100. Where the registry lists no GPU clients, the column shows `-`.
-- **Ending a process.** `k` acts on the one process whose pid the row shows, never on a group. `k` and `y` send SIGTERM through `/bin/kill`. lazytop checks the start time of the process first, so it never signals a new process that took the same pid while the prompt was open. A process of another user needs more rights than lazytop has, and the bottom row shows the refusal.
+- **Ending a process.** `d` acts on the one process whose pid the row shows, never on a group. `d` and `y` send SIGTERM through `/bin/kill`. lazytop checks the start time of the process first, so it never signals a new process that took the same pid while the prompt was open. A process of another user needs more rights than lazytop has, and the bottom row shows the refusal.
 - **Names.** A process picks its own name, so lazytop shows each control character in a name as `?`. An escape sequence in a name cannot reach your terminal.
 
-The panels use the Rose Pine palette, and the box and braille characters look best in a terminal that draws them itself, such as Ghostty.
+The box and braille characters look best in a terminal that draws them itself, such as Ghostty.
 
 ## Development
 
