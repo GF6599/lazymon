@@ -1,4 +1,4 @@
-//! # lazytop: a terminal system monitor.
+//! # lazymon: a terminal system monitor.
 //!
 //! ```text
 //! main ─► run() ─► loop { draw → wait for a key or the next sample → apply }
@@ -33,7 +33,7 @@ use crossterm::event::{self, Event, KeyEventKind};
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("lazytop: {e}");
+        eprintln!("lazymon: {e}");
         std::process::exit(1);
     }
 }

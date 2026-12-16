@@ -56,11 +56,11 @@ check: lint test deny
 build:
     cargo build --locked --release
     mkdir -p dist
-    cp target/release/lazytop dist/
-    codesign --force --sign - dist/lazytop
+    cp target/release/lazymon dist/
+    codesign --force --sign - dist/lazymon
 
 # Install the dist binary to ~/self-made-bin/ as a new file, because macOS kills a binary rewritten in place
 [group('deploy')]
 ship: build
-    cp dist/lazytop ~/self-made-bin/lazytop.new
-    mv -f ~/self-made-bin/lazytop.new ~/self-made-bin/lazytop
+    cp dist/lazymon ~/self-made-bin/lazymon.new
+    mv -f ~/self-made-bin/lazymon.new ~/self-made-bin/lazymon

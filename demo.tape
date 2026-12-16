@@ -1,4 +1,4 @@
-# lazytop demo, recorded with vhs (https://github.com/charmbracelet/vhs)
+# lazymon demo, recorded with vhs (https://github.com/charmbracelet/vhs)
 # Usage: just demo
 
 Output doc/demo.gif
@@ -13,7 +13,7 @@ Set TypingSpeed 120ms
 # T saves the theme, so the demo gets a config folder of its own.
 Env XDG_CONFIG_HOME "target/demo-config"
 
-Type "./target/release/lazytop"
+Type "./target/release/lazymon"
 Enter
 # The graphs fill from the right, one sample every 500 ms.
 Sleep 12s

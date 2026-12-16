@@ -438,7 +438,7 @@ mod tests {
             .find(|p| p.pid == std::process::id())
             .unwrap();
         let detail = sampler.detail(me.pid, me.start).expect("a detail");
-        assert!(detail.command.contains("lazytop"), "{}", detail.command);
+        assert!(detail.command.contains("lazymon"), "{}", detail.command);
         assert!(!detail.state.is_empty());
         assert!(detail.threads.unwrap() >= 2);
         assert!(sampler.detail(me.pid, me.start + 1).is_none());
@@ -515,7 +515,7 @@ mod tests {
             .processes
             .iter()
             .find(|p| p.pid == std::process::id());
-        assert!(me.unwrap().path.contains("/lazytop"));
+        assert!(me.unwrap().path.contains("/lazymon"));
         let roots = reading.processes.iter().filter(|p| p.parent.is_none());
         assert!(roots.count() < 10, "hidden processes have a parent too");
     }

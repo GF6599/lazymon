@@ -270,6 +270,7 @@ mod tests {
             assert!(all.contains(key.action), "{} in {all}", key.action);
         }
     }
+
     #[test]
     fn the_list_fits_every_small_screen() {
         for (width, height) in [(1, 1), (30, 2), (30, 6)] {
