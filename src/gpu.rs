@@ -48,7 +48,12 @@ fn parse_model(text: &str) -> Option<String> {
     const KEY: &str = r#""model" = ""#;
     let start = text.find(KEY)? + KEY.len();
     let end = text[start..].find('"')?;
-    Some(text[start..start + end].to_owned())
+    Some(
+        text[start..start + end]
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect(),
+    )
 }
 
 /// The whole number that follows the first `key` in `text`.

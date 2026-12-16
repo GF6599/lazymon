@@ -104,6 +104,14 @@ pub struct Sampler {
     last: Instant,
 }
 
+/// `text` with each control character as `?`. A process picks its own name, so a name could
+/// hold an escape sequence that the terminal would run instead of showing.
+fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
 /// Bytes counted over `elapsed` as bytes per second.
 fn rate(bytes: u64, elapsed: Duration) -> u64 {
     let seconds = elapsed.as_secs_f64();
@@ -133,7 +141,7 @@ impl Sampler {
             .or_else(|| disks.iter().find(|d| d.mount_point() == Path::new("/")));
         let disk = main.map_or_else(|| PathBuf::from("/"), |d| d.mount_point().to_owned());
         let disk_name = main
-            .map(|d| d.name().to_string_lossy().into_owned())
+            .map(|d| printable(&d.name().to_string_lossy()))
             .unwrap_or_default();
         Ok(Self {
             system,
@@ -207,12 +215,12 @@ impl Sampler {
             .map(|p| Process {
                 pid: p.pid().as_u32(),
                 parent: p.parent().map(|parent| parent.as_u32()),
-                name: p.name().to_string_lossy().into_owned(),
+                name: printable(&p.name().to_string_lossy()),
                 // A user created after start has no name in the list, so it shows its number.
                 user: p.user_id().map_or_else(String::new, |id| {
                     self.users
                         .get_user_by_id(id)
-                        .map_or_else(|| (**id).to_string(), |user| user.name().to_owned())
+                        .map_or_else(|| (**id).to_string(), |user| printable(user.name()))
                 }),
                 cpu: p.cpu_usage(),
                 memory: p.memory(),
@@ -290,6 +298,13 @@ mod tests {
         assert!(me.memory > 0);
         assert!(me.parent.is_some());
         assert!(!me.user.is_empty());
+    }
+
+    #[test]
+    fn printable_replaces_control_characters() {
+        assert_eq!(printable("evil\u{1b}[2Jname"), "evil?[2Jname");
+        assert_eq!(printable("tab\there\u{9b}"), "tab?here?");
+        assert_eq!(printable("Zen GPU Helper"), "Zen GPU Helper");
     }
 
     #[test]
