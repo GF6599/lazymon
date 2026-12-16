@@ -218,6 +218,7 @@ mod tests {
             user: "dev".into(),
             cpu,
             memory: 1,
+            start: 0,
         }
     }
 

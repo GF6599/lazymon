@@ -158,7 +158,7 @@ pub fn keys(frame: &mut Frame, area: Rect, app: &App) {
             hint(&mut spans, "⏎", "keep");
             hint(&mut spans, "esc", "clear");
         }
-        Mode::Confirm { pid, name } => {
+        Mode::Confirm { pid, name, .. } => {
             spans.push(Span::styled(
                 format!("kill {pid} {name}?  "),
                 Style::new().fg(theme::LOVE).add_modifier(Modifier::BOLD),

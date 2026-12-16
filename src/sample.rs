@@ -47,6 +47,9 @@ pub struct Process {
     pub user: String,
     pub cpu: f32,
     pub memory: u64,
+    /// Seconds from the epoch to the start. With the pid it names one process, because the
+    /// system gives the pid of an ended process to a new one.
+    pub start: u64,
 }
 
 /// Everything one tick reads.
@@ -146,6 +149,20 @@ impl Sampler {
         &self.cpu_name
     }
 
+    /// Whether the process `pid` that started at `start` still runs. It reads that one process
+    /// again, so a pid that a new process took since the last reading answers false.
+    pub fn is_running(&mut self, pid: u32, start: u64) -> bool {
+        let pid = sysinfo::Pid::from_u32(pid);
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        self.system
+            .process(pid)
+            .is_some_and(|p| p.start_time() == start)
+    }
+
     /// The name of the volume that the disk panel follows, such as `Macintosh HD - Data`.
     pub fn disk_name(&self) -> &str {
         &self.disk_name
@@ -197,6 +214,7 @@ impl Sampler {
                 }),
                 cpu: p.cpu_usage(),
                 memory: p.memory(),
+                start: p.start_time(),
             })
             .collect();
         Reading {
@@ -288,6 +306,19 @@ mod tests {
     #[test]
     fn the_sampler_names_the_main_disk() {
         assert!(!Sampler::new().unwrap().disk_name().is_empty());
+    }
+
+    #[test]
+    fn a_process_runs_only_under_its_own_start_time() {
+        let mut sampler = Sampler::new().unwrap();
+        let me = sampler
+            .read()
+            .processes
+            .into_iter()
+            .find(|p| p.pid == std::process::id())
+            .unwrap();
+        assert!(sampler.is_running(me.pid, me.start));
+        assert!(!sampler.is_running(me.pid, me.start + 1));
     }
 
     #[test]

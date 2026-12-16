@@ -21,7 +21,7 @@ pub enum Mode {
     /// Keys type the filter.
     Filter,
     /// `y` ends the process, any other key keeps it.
-    Confirm { pid: u32, name: String },
+    Confirm { pid: u32, start: u64, name: String },
 }
 
 #[derive(Debug)]
@@ -43,8 +43,9 @@ pub struct App {
     /// The first row the proc panel shows. The panel keeps the selection in view.
     pub proc_offset: usize,
     pub mode: Mode,
-    /// A pid the reader confirmed to end. The loop sends the signal and clears it.
-    pub kill: Option<u32>,
+    /// The pid and start time of a process the reader confirmed to end. The loop checks that
+    /// the process still runs, sends the signal and clears it.
+    pub kill: Option<(u32, u64)>,
     /// A message for the key row, such as the result of a kill. The next key clears it.
     pub notice: Option<String>,
     /// Seconds since boot, from the last reading.
@@ -79,6 +80,15 @@ impl App {
         self.processes = reading.processes;
         self.uptime = reading.uptime;
         self.load = reading.load;
+        if let Mode::Confirm { pid, start, .. } = self.mode
+            && !self
+                .processes
+                .iter()
+                .any(|p| p.pid == pid && p.start == start)
+        {
+            self.mode = Mode::Browse;
+            self.notice = Some(format!("{pid} ended before the answer"));
+        }
         self.rebuild();
     }
 
@@ -104,9 +114,9 @@ impl App {
         }
         match self.mode.clone() {
             Mode::Filter => self.on_filter_key(key.code),
-            Mode::Confirm { pid, .. } => {
+            Mode::Confirm { pid, start, .. } => {
                 if key.code == KeyCode::Char('y') {
-                    self.kill = Some(pid);
+                    self.kill = Some((pid, start));
                 }
                 self.mode = Mode::Browse;
             }
@@ -157,6 +167,7 @@ impl App {
                 if let Some(row) = self.rows.get(self.selected) {
                     self.mode = Mode::Confirm {
                         pid: row.process.pid,
+                        start: row.process.start,
                         name: row.process.name.clone(),
                     };
                 }
@@ -188,6 +199,7 @@ pub(crate) mod tests {
             user: "dev".into(),
             cpu,
             memory: 1 << 20,
+            start: 0,
         }
     }
 
@@ -263,12 +275,27 @@ pub(crate) mod tests {
             app.mode,
             Mode::Confirm {
                 pid: 2,
+                start: 0,
                 name: "p2".into()
             }
         );
         press_char(&mut app, 'y');
-        assert_eq!(app.kill, Some(2));
+        assert_eq!(app.kill, Some((2, 0)));
         assert_eq!(app.mode, Mode::Browse);
+    }
+
+    #[test]
+    fn a_reading_without_the_asked_process_withdraws_the_question() {
+        let mut app = App::new("host".into());
+        app.apply(three_roots(30.0, 20.0, 10.0));
+        press_char(&mut app, 'k');
+        let mut reused = process(1, None, 30.0);
+        reused.start = 99;
+        app.apply(reading_of(vec![reused]));
+        assert_eq!(app.mode, Mode::Browse);
+        assert!(app.notice.as_deref().unwrap_or("").contains("ended"));
+        press_char(&mut app, 'y');
+        assert_eq!(app.kill, None);
     }
 
     #[test]

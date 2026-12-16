@@ -57,10 +57,14 @@ fn run() -> std::io::Result<()> {
                 && key.kind == KeyEventKind::Press
             {
                 app.on_key(key);
-                if let Some(pid) = app.kill.take() {
-                    app.notice = Some(match signal::terminate(pid) {
-                        Ok(()) => format!("sent TERM to {pid}"),
-                        Err(e) => format!("kill {pid}: {e}"),
+                if let Some((pid, start)) = app.kill.take() {
+                    app.notice = Some(if !sampler.is_running(pid, start) {
+                        format!("{pid} ended before the signal")
+                    } else {
+                        match signal::terminate(pid) {
+                            Ok(()) => format!("sent TERM to {pid}"),
+                            Err(e) => format!("kill {pid}: {e}"),
+                        }
                     });
                 }
             }
