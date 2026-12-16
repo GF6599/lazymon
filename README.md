@@ -27,7 +27,7 @@ The screen redraws every 500 ms. The bottom row names the keys for what you are 
 | `Up` / `Down`, `PageUp` / `PageDown` | Move the selection a row, or 10 rows |
 | `Home` / `End` | Go to the first or the last process |
 | `/` | Type a filter. `Enter` keeps it, `Esc` clears it |
-| `s` | Sort by the next column: cpu, mem, pid, name |
+| `s` | Sort by the next column: cpu, gpu, mem, pid, name |
 | `t` | Switch between the tree and a flat list |
 | `Enter` | Open or close the fold of the selected process |
 | `k` | End the selected process, after you answer `y` |
@@ -38,10 +38,10 @@ The screen redraws every 500 ms. The bottom row names the keys for what you are 
 ## How it reads the machine
 
 - **CPU.** The graph is the whole CPU, and the meters beside it are the cores. A process figure is a share of one core, so a process busy on four cores reads 400.
-- **Process tree.** Each process sits under its parent, and siblings sort by the chosen column. A subtree that uses no CPU folds into one row with the count it hides, such as `+12`, so the busy processes stay in view. `Enter` turns the fold of one process the other way. A filter matches a name or a pid in any case, and shows the matches as a flat list.
+- **Process tree.** Each process sits under its parent, and siblings sort by the chosen column. A subtree that uses no CPU and no GPU folds into one row with the count it hides, such as `+12`, so the busy processes stay in view. `Enter` turns the fold of one process the other way. A filter matches a name or a pid in any case, and shows the matches as a flat list.
 - **Selection.** The top row stays selected until you move. After a move, the selection follows its process when the order changes.
 - **Disk.** On macOS the panel follows the data volume, where your files live, and not the sealed system volume at `/`.
-- **GPU.** The figures come from the I/O registry through `ioreg`, which needs no root. Apple does not document those keys, so when a macOS release drops them the panel shows `unavailable` and the rest of lazytop works.
+- **GPU.** The figures come from the I/O registry through `ioreg`, which needs no root. Apple does not document those keys, so when a macOS release drops them the panel shows `unavailable` and the rest of lazytop works. The `gpu%` of a process comes from the same registry: the GPU time of its queues over the last tick. Work on several queues can overlap, so one process can pass 100. Where the registry lists no GPU clients, the column shows `-`.
 - **Ending a process.** `k` and `y` send SIGTERM through `/bin/kill`. lazytop checks the start time of the process first, so it never signals a new process that took the same pid while the prompt was open. A process of another user needs more rights than lazytop has, and the bottom row shows the refusal.
 - **Names.** A process picks its own name, so lazytop shows each control character in a name as `?`. An escape sequence in a name cannot reach your terminal.
 
@@ -55,4 +55,4 @@ just run      # run from the source tree
 just demo     # record doc/demo.gif from demo.tape, with vhs and ttyd
 ```
 
-`just tools` installs the cargo-deny version that the gate uses. The tests read the real machine where they can, such as the cores, the memory and this test process in the process list. The GPU parser reads a recorded `ioreg` sample, because GPU load cannot be held still for a test.
+`just tools` installs the cargo-deny version that the gate uses. The tests read the real machine where they can, such as the cores, the memory and this test process in the process list. The GPU parsers read recorded `ioreg` samples, because GPU load cannot be held still for a test.
