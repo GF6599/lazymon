@@ -239,6 +239,9 @@ pub fn rows(processes: &[Process], steady: &[Load], view: &View) -> Vec<Row> {
             _ => roots.push(i),
         }
     }
+    if view.shape == Shape::Apps {
+        split_apps(processes, &mut children, &mut roots);
+    }
     let mut totals = vec![None; processes.len()];
     for &root in &roots {
         subtree(root, steady, &children, &mut totals);
@@ -320,6 +323,29 @@ fn app_of(path: &str) -> Option<&str> {
         return Some("macOS");
     }
     bundle.and_then(|bundle| bundle.rsplit('/').next())
+}
+
+/// A child without its own app belongs to the app that launched it.
+fn split_apps(processes: &[Process], children: &mut [Vec<usize>], roots: &mut Vec<usize>) {
+    let mut pending: Vec<_> = roots
+        .iter()
+        .map(|&root| {
+            let p = &processes[root];
+            (root, app_of(&p.path).unwrap_or(&p.name))
+        })
+        .collect();
+    while let Some((parent, owner)) = pending.pop() {
+        children[parent].retain(|&child| {
+            let app = app_of(&processes[child].path).unwrap_or(owner);
+            pending.push((child, app));
+            if app == owner {
+                true
+            } else {
+                roots.push(child);
+                false
+            }
+        });
+    }
 }
 
 /// One app of the apps shape, with its processes that have no parent in the app.
@@ -784,6 +810,37 @@ mod tests {
         assert_eq!(brave.key, Key::App("Brave Browser".into()));
         assert_eq!((brave.load.cpu, brave.count), (7.0, 2));
         assert_eq!(brave.process, None);
+    }
+
+    #[test]
+    fn launched_bundles_own_their_helpers_in_the_apps_view() {
+        // Given a launcher, an unbundled helper and an app launched through that helper.
+        let mut launcher = at(
+            10,
+            5.0,
+            "/Applications/Terminal.app/Contents/MacOS/Terminal",
+        );
+        launcher.parent = None;
+        let helper = process(11, Some(10), 3.0);
+        let mut editor = at(12, 12.0, "/Applications/Editor.app/Contents/MacOS/Editor");
+        editor.parent = Some(11);
+        let mut plugin = at(13, 7.0, "/Applications/Editor.app/PlugIns/Spell.app/spell");
+        plugin.parent = Some(12);
+        let other_editor = at(14, 8.0, "/Applications/Editor.app/Contents/worker");
+        let processes = [plugin, editor, helper, launcher, other_editor];
+
+        // When the reader switches between the tree and apps.
+        let tree = tree(&processes);
+        let apps = rows(&processes, &apps());
+
+        // Then the tree follows the real parents, and the apps own separate totals.
+        assert_eq!(tree[0].load.cpu, 27.0);
+        let headers: Vec<_> = apps
+            .iter()
+            .filter(|row| row.head)
+            .map(|row| (row.name.as_str(), row.load.cpu, row.count))
+            .collect();
+        assert_eq!(headers, [("Editor", 27.0, 3), ("Terminal", 8.0, 2)]);
     }
 
     #[test]
