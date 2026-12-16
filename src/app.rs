@@ -60,38 +60,117 @@ fn add<T: Copy>(sum: &mut [f32], values: &[T], number: fn(T) -> f32) {
 /// How far one step of the mouse wheel moves the selection.
 const WHEEL: isize = 3;
 
-/// A panel that the number keys show or hide. The process panel always shows.
+/// A part of the screen that can have the keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Panel {
+pub enum Pane {
     Cpu,
     Mem,
     Net,
     Disk,
     Gpu,
+    Proc,
+    Detail,
 }
 
-impl Panel {
-    /// In the order of their keys, `1` to `5`.
-    pub const ALL: [Self; 5] = [Self::Cpu, Self::Mem, Self::Net, Self::Disk, Self::Gpu];
+impl Pane {
+    /// In the order of their keys, `1` to `7`.
+    pub const ALL: [Self; 7] = [
+        Self::Cpu,
+        Self::Mem,
+        Self::Net,
+        Self::Disk,
+        Self::Gpu,
+        Self::Proc,
+        Self::Detail,
+    ];
+
+    /// The key that goes to the pane.
+    pub fn number(self) -> usize {
+        self as usize + 1
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Mem => "mem",
+            Self::Net => "net",
+            Self::Disk => "disk",
+            Self::Gpu => "gpu",
+            Self::Proc => "proc",
+            Self::Detail => "detail",
+        }
+    }
+
+    /// Whether the keys of the process list act in the pane. The detail pane follows the
+    /// selection, so they act there too.
+    pub fn lists(self) -> bool {
+        matches!(self, Self::Proc | Self::Detail)
+    }
 }
 
-/// Which panels show. Every panel shows at start.
+/// Which panes show. Every pane shows at start, and proc always does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Shown([bool; 5]);
+pub struct Shown([bool; Pane::ALL.len()]);
 
 impl Default for Shown {
     fn default() -> Self {
-        Self([true; 5])
+        Self([true; Pane::ALL.len()])
     }
 }
 
 impl Shown {
-    pub fn has(self, panel: Panel) -> bool {
-        self.0[panel as usize]
+    pub fn has(self, pane: Pane) -> bool {
+        self.0[pane as usize]
     }
 
-    pub fn toggle(&mut self, panel: Panel) {
-        self.0[panel as usize] = !self.0[panel as usize];
+    pub fn show(&mut self, pane: Pane) {
+        self.0[pane as usize] = true;
+    }
+
+    pub fn hide(&mut self, pane: Pane) {
+        self.0[pane as usize] = pane == Pane::Proc;
+    }
+}
+
+/// The first key of a command of two keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Prefix {
+    /// `g`, before another `g`.
+    Go,
+    /// `Ctrl-w`, before the direction of a pane.
+    Window,
+}
+
+/// Where a pane lies from the focused one.
+#[derive(Debug, Clone, Copy)]
+enum Direction {
+    Left,
+    Down,
+    Up,
+    Right,
+}
+
+impl Direction {
+    /// How far `to` lies from `from` this way, and how many cells of their sides face each
+    /// other. `None` when `to` lies another way.
+    fn gap(self, from: Rect, to: Rect) -> Option<(u16, u16)> {
+        let far = match self {
+            Self::Left => from.x.checked_sub(to.right()),
+            Self::Right => to.x.checked_sub(from.right()),
+            Self::Up => from.y.checked_sub(to.bottom()),
+            Self::Down => to.y.checked_sub(from.bottom()),
+        }?;
+        let facing = match self {
+            Self::Left | Self::Right => from
+                .bottom()
+                .min(to.bottom())
+                .saturating_sub(from.y.max(to.y)),
+            Self::Up | Self::Down => from
+                .right()
+                .min(to.right())
+                .saturating_sub(from.x.max(to.x)),
+        };
+        (facing > 0).then_some((far, facing))
     }
 }
 
@@ -127,10 +206,11 @@ pub struct App {
     lines: HashMap<(u32, u64), Samples>,
     pub view: View,
     pub shown: Shown,
-    /// Where the last frame drew each small panel, so a click can find it.
-    pub panel_areas: [(Panel, Rect); 5],
-    /// Where the last frame drew the proc panel.
-    pub proc_area: Rect,
+    /// The pane that has the keys.
+    pub focus: Pane,
+    /// Where the last frame drew each pane, in the order of [`Pane::ALL`]. A pane that was
+    /// hidden or got no room has an empty area.
+    pub areas: [Rect; Pane::ALL.len()],
     /// The processes as the view shows them.
     pub rows: Vec<Row>,
     /// The index of the selected row.
@@ -142,8 +222,8 @@ pub struct App {
     /// The first row the proc panel shows. The panel keeps the selection in view.
     pub proc_offset: usize,
     pub mode: Mode,
-    /// Whether the last key was the first `g` of `gg`.
-    go: bool,
+    /// The first key of a command of two keys, until the next key.
+    prefix: Option<Prefix>,
     /// The pid and start time of a process the reader confirmed to end. The loop checks that
     /// the process still runs, sends the signal and clears it.
     pub kill: Option<(u32, u64)>,
@@ -191,14 +271,14 @@ impl App {
             lines: HashMap::new(),
             view: View::default(),
             shown: Shown::default(),
-            panel_areas: Panel::ALL.map(|panel| (panel, Rect::default())),
-            proc_area: Rect::default(),
+            focus: Pane::Proc,
+            areas: [Rect::default(); Pane::ALL.len()],
             rows: Vec::new(),
             selected: 0,
             followed: None,
             proc_offset: 0,
             mode: Mode::default(),
-            go: false,
+            prefix: None,
             kill: None,
             detail: None,
             notice: None,
@@ -324,9 +404,57 @@ impl App {
         self.select(self.selected.saturating_add_signed(rows));
     }
 
+    pub fn area(&self, pane: Pane) -> Rect {
+        self.areas[pane as usize]
+    }
+
+    /// Gives the keys to `pane`, and shows it when it was hidden.
+    fn go_to(&mut self, pane: Pane) {
+        self.shown.show(pane);
+        self.focus = pane;
+    }
+
+    /// Gives the keys to the nearest pane that way. Of two as near, the one that faces more of
+    /// the focused pane wins, then the one with the lower number.
+    fn go_towards(&mut self, direction: Direction) {
+        let from = self.area(self.focus);
+        let nearest = Pane::ALL
+            .into_iter()
+            .filter(|pane| !self.area(*pane).is_empty())
+            .filter_map(|pane| Some((pane, direction.gap(from, self.area(pane))?)))
+            .min_by_key(|(_, (far, facing))| (*far, u16::MAX - facing));
+        if let Some((pane, _)) = nearest {
+            self.focus = pane;
+        }
+    }
+
+    /// Gives the keys to the next or the previous pane on the screen, in the order of the
+    /// numbers and around the end.
+    fn go_along(&mut self, forward: bool) {
+        let drawn: Vec<Pane> = Pane::ALL
+            .into_iter()
+            .filter(|pane| !self.area(*pane).is_empty())
+            .collect();
+        let Some(at) = drawn.iter().position(|pane| *pane == self.focus) else {
+            return;
+        };
+        let step = if forward { 1 } else { drawn.len() - 1 };
+        self.focus = drawn[(at + step) % drawn.len()];
+    }
+
+    /// Hides the focused pane and gives the keys back to the list.
+    fn hide(&mut self) {
+        if self.focus == Pane::Proc {
+            self.notice = Some("proc always shows".into());
+            return;
+        }
+        self.shown.hide(self.focus);
+        self.focus = Pane::Proc;
+    }
+
     /// How many rows the list shows: the panel without its frame and the column names.
     fn page(&self) -> isize {
-        isize::try_from(self.proc_area.height.saturating_sub(3).max(1)).unwrap_or(1)
+        isize::try_from(self.area(Pane::Proc).height.saturating_sub(3).max(1)).unwrap_or(1)
     }
 
     /// Selects the top row and keeps it selected when the order changes.
@@ -381,8 +509,8 @@ impl App {
         }
     }
 
-    /// The wheel moves the selection, a click on a process row selects it, and a click on the
-    /// title row of a small panel hides that panel. A click closes the key list.
+    /// The wheel moves the selection, and a click gives the keys to the pane under it. A click on
+    /// a process row selects it too. A click closes the key list.
     pub fn on_mouse(&mut self, event: MouseEvent) {
         let click = event.kind == MouseEventKind::Down(MouseButton::Left);
         match self.mode {
@@ -404,18 +532,18 @@ impl App {
     }
 
     fn click(&mut self, at: Position) {
-        if let Some((panel, _)) = self
-            .panel_areas
-            .iter()
-            .find(|(_, area)| area.contains(at) && at.y == area.y)
-        {
-            self.shown.toggle(*panel);
+        let Some(pane) = Pane::ALL
+            .into_iter()
+            .find(|pane| self.area(*pane).contains(at))
+        else {
             return;
-        }
+        };
+        self.focus = pane;
         // The list starts under the top rule and the column names, and ends above the bottom rule.
-        let top = self.proc_area.y + 2;
-        let bottom = self.proc_area.bottom().saturating_sub(1);
-        if self.proc_area.contains(at) && (top..bottom).contains(&at.y) {
+        let list = self.area(Pane::Proc);
+        let top = list.y + 2;
+        let bottom = list.bottom().saturating_sub(1);
+        if pane == Pane::Proc && (top..bottom).contains(&at.y) {
             let index = self.proc_offset + usize::from(at.y - top);
             if index < self.rows.len() {
                 self.select(index);
@@ -439,8 +567,17 @@ impl App {
                 self.mode = Mode::Browse;
             }
             Mode::Help => self.mode = Mode::Browse,
-            Mode::Browse if control => self.on_browse_control(key.code),
-            Mode::Browse => self.on_browse_key(key.code),
+            Mode::Browse => {
+                self.notice = None;
+                let prefix = self.prefix.take();
+                if prefix == Some(Prefix::Window) {
+                    self.on_window_key(key.code);
+                } else if control {
+                    self.on_browse_control(key.code);
+                } else {
+                    self.on_browse_key(key.code, prefix);
+                }
+            }
         }
     }
 
@@ -473,9 +610,26 @@ impl App {
         self.rebuild();
     }
 
+    /// The key after `Ctrl-w`, which a reader can still hold `Ctrl` for.
+    fn on_window_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Char('h') | KeyCode::Left => self.go_towards(Direction::Left),
+            KeyCode::Char('j') | KeyCode::Down => self.go_towards(Direction::Down),
+            KeyCode::Char('k') | KeyCode::Up => self.go_towards(Direction::Up),
+            KeyCode::Char('l') | KeyCode::Right => self.go_towards(Direction::Right),
+            KeyCode::Char('w') => self.go_along(true),
+            _ => {}
+        }
+    }
+
     fn on_browse_control(&mut self, code: KeyCode) {
-        self.notice = None;
-        self.go = false;
+        if code == KeyCode::Char('w') {
+            self.prefix = Some(Prefix::Window);
+            return;
+        }
+        if !self.focus.lists() {
+            return;
+        }
         match code {
             KeyCode::Char('d') => self.move_by((self.page() / 2).max(1)),
             KeyCode::Char('u') => self.move_by(-(self.page() / 2).max(1)),
@@ -485,27 +639,21 @@ impl App {
         }
     }
 
-    fn on_browse_key(&mut self, code: KeyCode) {
-        self.notice = None;
-        let go = std::mem::take(&mut self.go);
+    fn on_browse_key(&mut self, code: KeyCode, prefix: Option<Prefix>) {
         match code {
             KeyCode::Char('q') => self.should_quit = true,
-            KeyCode::Char('j') | KeyCode::Down => self.move_by(1),
-            KeyCode::Char('k') | KeyCode::Up => self.move_by(-1),
-            KeyCode::Char('l') | KeyCode::Right => self.open(),
-            KeyCode::Char('h') | KeyCode::Left => self.shut(),
-            KeyCode::PageDown => self.move_by(self.page()),
-            KeyCode::PageUp => self.move_by(-self.page()),
-            KeyCode::Char('g') if go => self.select_top(),
-            KeyCode::Char('g') => self.go = true,
-            KeyCode::Home => self.select_top(),
-            KeyCode::Char('G') | KeyCode::End => self.select(self.rows.len().saturating_sub(1)),
-            KeyCode::Char('/') => self.mode = Mode::Filter,
-            KeyCode::Char('?') => self.mode = Mode::Help,
-            KeyCode::Char(c @ '1'..='5') => {
-                let index = usize::from(c as u8 - b'1');
-                self.shown.toggle(Panel::ALL[index]);
+            KeyCode::Char('/') => {
+                self.go_to(Pane::Proc);
+                self.mode = Mode::Filter;
             }
+            KeyCode::Char('?') => self.mode = Mode::Help,
+            KeyCode::Char(c @ '1'..='7') => {
+                self.go_to(Pane::ALL[usize::from(c as u8 - b'1')]);
+            }
+            KeyCode::Tab => self.go_along(true),
+            KeyCode::BackTab => self.go_along(false),
+            KeyCode::Char('x') => self.hide(),
+            KeyCode::Esc if self.focus != Pane::Proc => self.focus = Pane::Proc,
             KeyCode::Esc => {
                 self.view.filter.clear();
                 self.rebuild();
@@ -518,6 +666,23 @@ impl App {
                 self.view.shape = self.view.shape.next();
                 self.rebuild();
             }
+            _ if self.focus.lists() => self.on_list_key(code, prefix),
+            _ => {}
+        }
+    }
+
+    fn on_list_key(&mut self, code: KeyCode, prefix: Option<Prefix>) {
+        match code {
+            KeyCode::Char('j') | KeyCode::Down => self.move_by(1),
+            KeyCode::Char('k') | KeyCode::Up => self.move_by(-1),
+            KeyCode::Char('l') | KeyCode::Right => self.open(),
+            KeyCode::Char('h') | KeyCode::Left => self.shut(),
+            KeyCode::PageDown => self.move_by(self.page()),
+            KeyCode::PageUp => self.move_by(-self.page()),
+            KeyCode::Char('g') if prefix == Some(Prefix::Go) => self.select_top(),
+            KeyCode::Char('g') => self.prefix = Some(Prefix::Go),
+            KeyCode::Home => self.select_top(),
+            KeyCode::Char('G') | KeyCode::End => self.select(self.rows.len().saturating_sub(1)),
             KeyCode::Char('d') => {
                 let row = self.rows.get(self.selected);
                 if let Some(process) = row.and_then(|row| row.process.as_ref()) {
@@ -685,16 +850,113 @@ pub(crate) mod tests {
         assert!(!app.should_quit);
     }
 
-    #[test]
-    fn a_number_key_hides_and_shows_its_panel() {
+    /// The panes as a wide screen lays them out.
+    fn on_a_wide_screen() -> App {
         let mut app = App::new("host".into());
+        app.apply(three_roots(30.0, 20.0, 10.0));
+        app.areas = [
+            Rect::new(0, 1, 160, 13),
+            Rect::new(0, 14, 40, 7),
+            Rect::new(40, 14, 40, 7),
+            Rect::new(80, 14, 40, 7),
+            Rect::new(120, 14, 40, 7),
+            Rect::new(0, 21, 100, 28),
+            Rect::new(100, 21, 60, 28),
+        ];
+        app
+    }
+
+    #[test]
+    fn x_hides_the_focused_pane_and_its_number_brings_it_back() {
+        let mut app = on_a_wide_screen();
+        assert_eq!(app.focus, Pane::Proc);
+        press_char(&mut app, '3');
+        assert_eq!(app.focus, Pane::Net);
+        assert!(app.shown.has(Pane::Net));
+        press_char(&mut app, 'x');
+        assert!(!app.shown.has(Pane::Net));
+        assert!(app.shown.has(Pane::Mem));
+        assert_eq!(app.focus, Pane::Proc);
+        press_char(&mut app, '3');
+        assert!(app.shown.has(Pane::Net));
+        assert_eq!(app.focus, Pane::Net);
+    }
+
+    #[test]
+    fn proc_never_hides() {
+        let mut app = on_a_wide_screen();
+        press_char(&mut app, 'x');
+        assert!(app.shown.has(Pane::Proc));
+        assert!(app.notice.is_some());
+    }
+
+    #[test]
+    fn control_w_goes_to_the_nearest_pane_that_way() {
+        let mut app = on_a_wide_screen();
+        for (key, pane) in [
+            ('l', Pane::Detail),
+            ('l', Pane::Detail),
+            ('k', Pane::Gpu),
+            ('h', Pane::Disk),
+            ('h', Pane::Net),
+            ('j', Pane::Proc),
+            ('k', Pane::Mem),
+            ('k', Pane::Cpu),
+            ('j', Pane::Mem),
+            ('w', Pane::Net),
+        ] {
+            press(&mut app, KeyCode::Char('w'), KeyModifiers::CONTROL);
+            press_char(&mut app, key);
+            assert_eq!(app.focus, pane, "{key}");
+        }
+        press(&mut app, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
+        assert_eq!(app.focus, Pane::Disk);
+    }
+
+    #[test]
+    fn tab_goes_around_the_panes_on_the_screen() {
+        let mut app = on_a_wide_screen();
+        app.areas[Pane::Cpu as usize] = Rect::default();
+        app.areas[Pane::Gpu as usize] = Rect::default();
+        for pane in [Pane::Detail, Pane::Mem, Pane::Net] {
+            press(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+            assert_eq!(app.focus, pane);
+        }
+        for pane in [Pane::Mem, Pane::Detail, Pane::Proc, Pane::Disk] {
+            press(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
+            assert_eq!(app.focus, pane);
+        }
+    }
+
+    #[test]
+    fn the_list_keys_act_in_proc_and_detail_only() {
+        let mut app = on_a_wide_screen();
+        press_char(&mut app, '7');
+        press_char(&mut app, 'j');
+        assert_eq!(selected_pid(&app), 2);
         press_char(&mut app, '1');
-        press_char(&mut app, '5');
-        assert!(!app.shown.has(Panel::Cpu));
-        assert!(!app.shown.has(Panel::Gpu));
-        assert!(app.shown.has(Panel::Mem));
+        for key in ['j', 'd', 'G'] {
+            press_char(&mut app, key);
+        }
+        press(&mut app, KeyCode::Char('d'), KeyModifiers::CONTROL);
+        assert_eq!(selected_pid(&app), 2);
+        assert_eq!(app.mode, Mode::Browse);
+    }
+
+    #[test]
+    fn esc_goes_back_to_proc_before_it_clears_the_filter() {
+        let mut app = on_a_wide_screen();
         press_char(&mut app, '1');
-        assert!(app.shown.has(Panel::Cpu));
+        press_char(&mut app, '/');
+        assert_eq!(app.focus, Pane::Proc);
+        press_char(&mut app, '2');
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        press_char(&mut app, '1');
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!((app.focus, app.view.filter.as_str()), (Pane::Proc, "2"));
+        press(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.view.filter, "");
     }
 
     #[test]
@@ -954,7 +1216,7 @@ pub(crate) mod tests {
     fn a_click_on_a_process_row_selects_it() {
         let mut app = App::new("host".into());
         app.apply(many_roots(20));
-        app.proc_area = Rect::new(0, 10, 120, 12);
+        app.areas[Pane::Proc as usize] = Rect::new(0, 10, 120, 12);
         app.proc_offset = 4;
         // The frame takes row 10 and the column names row 11, so row 14 shows row 4 + 2.
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 30, 14);
@@ -966,37 +1228,36 @@ pub(crate) mod tests {
     fn a_click_on_the_column_names_or_beside_the_list_selects_nothing() {
         let mut app = App::new("host".into());
         app.apply(many_roots(3));
-        app.proc_area = Rect::new(0, 10, 120, 12);
+        app.areas[Pane::Proc as usize] = Rect::new(0, 10, 120, 12);
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 30, 11);
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 30, 19);
         assert_eq!(app.selected, 0);
     }
 
     #[test]
-    fn a_click_on_the_title_row_of_a_small_panel_hides_it() {
-        let mut app = App::new("host".into());
-        app.panel_areas[1] = (Panel::Mem, Rect::new(0, 5, 40, 8));
-        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 6);
-        assert!(app.shown.has(Panel::Mem));
-        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 5);
-        assert!(!app.shown.has(Panel::Mem));
+    fn a_click_gives_the_keys_to_the_pane_under_it() {
+        let mut app = on_a_wide_screen();
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 14);
+        assert_eq!(app.focus, Pane::Mem);
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 30, 24);
+        assert_eq!((app.focus, selected_pid(&app)), (Pane::Proc, 2));
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 0);
+        assert_eq!(app.focus, Pane::Proc);
     }
 
     #[test]
     fn a_click_closes_the_key_list_and_does_nothing_else() {
-        let mut app = App::new("host".into());
-        app.panel_areas[1] = (Panel::Mem, Rect::new(0, 5, 40, 8));
+        let mut app = on_a_wide_screen();
         press_char(&mut app, '?');
-        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 5);
-        assert_eq!(app.mode, Mode::Browse);
-        assert!(app.shown.has(Panel::Mem));
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, 14);
+        assert_eq!((&app.mode, app.focus), (&Mode::Browse, Pane::Proc));
     }
 
     #[test]
     fn vim_keys_move_the_selection() {
         let mut app = App::new("host".into());
         app.apply(many_roots(40));
-        app.proc_area = Rect::new(0, 10, 120, 23);
+        app.areas[Pane::Proc as usize] = Rect::new(0, 10, 120, 23);
         for (key, pid) in [('j', 2), ('j', 3), ('k', 2), ('G', 40)] {
             press_char(&mut app, key);
             assert_eq!(selected_pid(&app), pid, "{key}");

@@ -5,6 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, BorderType, Borders, Widget};
 
+use crate::app::{App, Pane};
 use crate::theme;
 
 /// The cell a meter fills.
@@ -12,6 +13,35 @@ const METER: &str = "■";
 
 /// The braille bit of each dot, by dot row and by left or right column.
 const DOTS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+
+/// Draws the frame of `pane` with its number and name, and returns the area inside. The number
+/// is the key that goes to the pane, and the focused pane has it in the gold bracket.
+pub fn pane(buf: &mut Buffer, area: Rect, app: &App, pane: Pane, note: &str) -> Rect {
+    let focused = app.focus == pane;
+    let number = pane.number().to_string();
+    // The blank cells before the name take the number and its bracket.
+    let blank = if focused { "   " } else { "  " };
+    let inner = panel(buf, area, &format!("{blank}{}", pane.name()), note, focused);
+    if inner.is_empty() {
+        return inner;
+    }
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let (open, shut, colour) = if focused {
+        ("[", "]", theme::MARKED)
+    } else {
+        (" ", " ", theme::MARKER)
+    };
+    let room = usize::from(area.width - 4);
+    let title = [
+        (0, open, theme::MARKER),
+        (1, &number, colour),
+        (2, shut, theme::MARKER),
+    ];
+    for (cell, text, colour) in title.into_iter().take(room) {
+        buf.set_string(area.x + 2 + cell, area.y, text, bold.fg(colour));
+    }
+    inner
+}
 
 /// Draws a filled panel with its lower-case title cut into the top rule, and returns the area
 /// inside the frame. A focused panel lights its top-left and bottom-right corners in gold.
@@ -226,6 +256,24 @@ mod tests {
         assert!(top.starts_with("┌─ cpu "), "{top}");
         assert!(top.ends_with(" 14 cores ─┐"), "{top}");
         assert_eq!(buf[(1, 1)].bg, theme::SURFACE);
+    }
+
+    #[test]
+    fn a_pane_has_its_number_before_its_name_and_the_focused_one_in_the_bracket() {
+        let area = Rect::new(0, 0, 20, 5);
+        let mut app = App::new("host".into());
+        let top = |app: &App| {
+            let mut buf = Buffer::empty(area);
+            pane(&mut buf, area, app, Pane::Net, "");
+            (cells(&buf, 0), buf[(3, 0)].fg)
+        };
+        let (title, colour) = top(&app);
+        assert!(title.starts_with("┌─ 3 net ─"), "{title}");
+        assert_eq!(colour, theme::MARKER);
+        app.focus = Pane::Net;
+        let (title, colour) = top(&app);
+        assert!(title.starts_with("┌─[3] net ─"), "{title}");
+        assert_eq!(colour, theme::MARKED);
     }
 
     #[test]

@@ -4,12 +4,12 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 
-use crate::app::App;
+use crate::app::{App, Pane};
 use crate::theme;
 use crate::tree::IDLE;
 use crate::ui::cpu::{NARROW, level};
 use crate::ui::units::bytes;
-use crate::ui::widgets::{panel, spark};
+use crate::ui::widgets::{pane, spark};
 
 const PID: u16 = 7;
 const USER: u16 = 9;
@@ -37,7 +37,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
         view.sort.label(),
         app.listed()
     );
-    let inner = panel(buf, area, "proc", &note, true);
+    let inner = pane(buf, area, app, Pane::Proc, &note);
     let wide = area.width >= NARROW;
     let fixed = PID + 1 + MEM + GPU + CPU + if wide { USER + BAR } else { 0 };
     if inner.height < 2 || inner.width < fixed + 8 {
@@ -119,7 +119,12 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
             .set_stringn(name_x + branch_width, y, &name, room, name_style)
             .0;
         if on {
-            let marker = Style::new().fg(theme::MARKER).add_modifier(Modifier::BOLD);
+            let marker = if app.focus == Pane::Proc {
+                theme::MARKER
+            } else {
+                theme::MUTED
+            };
+            let marker = Style::new().fg(marker).add_modifier(Modifier::BOLD);
             buf.set_string(marker_x, y, "[", marker);
             buf.set_string(name_end, y, "]", marker);
         }
@@ -257,6 +262,18 @@ mod tests {
         assert_eq!(buf[(x, 3)].fg, theme::MARKER);
         assert_eq!(buf[(x + 1, 3)].fg, theme::MARKED);
         assert!(!row(&buf, 2).contains('['), "{}", row(&buf, 2));
+    }
+
+    #[test]
+    fn the_bracket_turns_grey_when_another_pane_has_the_keys() {
+        let mut app = app_with(3);
+        app.focus = Pane::Cpu;
+        let buf = drawn(&mut app, 120, 10);
+        let line = row(&buf, 2);
+        let open = line.find('[').unwrap();
+        let x = u16::try_from(line[..open].chars().count()).unwrap();
+        assert_eq!(buf[(x, 2)].fg, theme::MUTED);
+        assert_eq!(buf[(0, 0)].fg, theme::BORDER);
     }
 
     #[test]

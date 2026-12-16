@@ -4,16 +4,16 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
-use crate::app::App;
+use crate::app::{App, Pane};
 use crate::theme;
 use crate::ui::units::bytes;
-use crate::ui::widgets::{braille, panel};
+use crate::ui::widgets::{braille, pane};
 
 /// The smallest top of the scale, so an idle link does not fill the graph with noise.
 const FLOOR: f32 = 1024.0;
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
-    let inner = panel(buf, area, "net", "", false);
+    let inner = pane(buf, area, app, Pane::Net, "");
     let Some(last) = app.history.iter().last() else {
         return;
     };

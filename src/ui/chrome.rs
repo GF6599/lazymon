@@ -5,9 +5,9 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::app::{App, Mode, TICK};
+use crate::app::{App, Mode, Pane, TICK};
 use crate::theme;
-use crate::ui::keys::KEYS;
+use crate::ui::keys::{ALWAYS, KEYS};
 
 /// The powerline separators. Ghostty and other modern terminals draw them without a Nerd Font.
 const POINT_RIGHT: &str = "\u{e0b0}";
@@ -91,6 +91,15 @@ pub fn top(frame: &mut Frame, area: Rect, app: &App) {
     }
     let mark = left(&marks);
     let mut states = Vec::new();
+    let hidden: Vec<String> = Pane::ALL
+        .into_iter()
+        .filter(|pane| !app.shown.has(*pane))
+        .map(|pane| format!("{} {}", pane.number(), pane.name()))
+        .collect();
+    if !hidden.is_empty() {
+        let text = format!("hidden {}", hidden.join(" "));
+        states.push(Segment::new(text, theme::SUBTLE, theme::OVERLAY));
+    }
     if let Some([one, five, fifteen]) = app.load {
         states.push(Segment::new(
             format!("load {one:.2} {five:.2} {fifteen:.2}"),
@@ -125,10 +134,9 @@ pub fn keys(frame: &mut Frame, area: Rect, app: &App) {
         return;
     }
     let row = Rect {
-        x: area.x + 1,
         y: area.y + area.height - 1,
-        width: area.width.saturating_sub(1),
         height: 1,
+        ..area
     };
     let key = Style::new().fg(theme::GOLD).add_modifier(Modifier::BOLD);
     let label = Style::new().fg(theme::MUTED);
@@ -136,7 +144,7 @@ pub fn keys(frame: &mut Frame, area: Rect, app: &App) {
         spans.push(Span::styled(k, key));
         spans.push(Span::styled(format!(" {l}  "), label));
     };
-    let mut spans = Vec::new();
+    let mut spans = vec![Span::raw(" ")];
     match &app.mode {
         Mode::Filter => {
             spans.push(Span::styled("/", key));
@@ -157,12 +165,33 @@ pub fn keys(frame: &mut Frame, area: Rect, app: &App) {
             hint(&mut spans, "any key", "no");
         }
         Mode::Browse | Mode::Help => {
-            for (k, l) in KEYS.iter().filter_map(|key| key.hint) {
-                hint(&mut spans, k, l);
-            }
+            let place = format!("{} {}", app.focus.number(), app.focus.name());
+            spans = left(&[Segment::new(place, theme::BASE, theme::GOLD).bold()]).spans;
+            spans.push(Span::raw(" "));
             if let Some(notice) = &app.notice {
-                spans.push(Span::styled(notice.clone(), Style::new().fg(theme::GOLD)));
+                let notice = format!("{notice}  ");
+                spans.push(Span::styled(notice, Style::new().fg(theme::TEXT)));
             }
+            let width = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
+            let mut last = Vec::new();
+            for (k, l) in ALWAYS {
+                hint(&mut last, k, l);
+            }
+            // The two blank cells after the last hint need no room.
+            let room = usize::from(row.width) + 2;
+            for (k, l) in KEYS
+                .iter()
+                .filter(|key| key.scope.covers(app.focus))
+                .filter_map(|key| key.hint)
+            {
+                let mut next = Vec::new();
+                hint(&mut next, k, l);
+                if width(&spans) + width(&next) + width(&last) > room {
+                    break;
+                }
+                spans.append(&mut next);
+            }
+            spans.append(&mut last);
         }
     }
     frame.render_widget(Line::from(spans), row);

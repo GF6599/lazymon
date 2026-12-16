@@ -4,10 +4,10 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 
-use crate::app::App;
+use crate::app::{App, Pane};
 use crate::theme;
 use crate::ui::units::bytes;
-use crate::ui::widgets::{braille, meter, panel};
+use crate::ui::widgets::{braille, meter, pane};
 
 /// The graph colours from the bottom row to the top row.
 pub const GRAPH: &[Color] = &[theme::PINE, theme::FOAM];
@@ -17,7 +17,7 @@ const VALUE: u16 = 7;
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
     let last = app.history.iter().last();
     let note = last.map_or_else(String::new, |s| bytes(s.mem_total));
-    let inner = panel(buf, area, "mem", &note, false);
+    let inner = pane(buf, area, app, Pane::Mem, &note);
     let Some(last) = last else { return };
     let share = |part: u64, whole: u64| {
         if whole == 0 {

@@ -5,15 +5,43 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Clear, Widget};
 
+use crate::app::Pane;
 use crate::theme;
 use crate::ui::widgets::panel;
 
 /// The width of the key column of the list.
 const KEY_WIDTH: u16 = 18;
 
+/// The panes that a key acts in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// The list of processes, and the detail pane that follows its selection.
+    List,
+    Any,
+}
+
+impl Scope {
+    const ALL: [Self; 2] = [Self::List, Self::Any];
+
+    pub fn covers(self, pane: Pane) -> bool {
+        match self {
+            Self::List => pane.lists(),
+            Self::Any => true,
+        }
+    }
+
+    fn heading(self) -> &'static str {
+        match self {
+            Self::List => "in proc and detail",
+            Self::Any => "in every pane",
+        }
+    }
+}
+
 /// One key or group of keys.
 #[derive(Debug)]
 pub struct Key {
+    pub scope: Scope,
     /// The keys as the `?` list names them.
     pub keys: &'static str,
     /// What they do, as the `?` list says it.
@@ -22,88 +50,134 @@ pub struct Key {
     pub hint: Option<(&'static str, &'static str)>,
 }
 
+/// The hints that the bottom row ends with at any width.
+pub const ALWAYS: [(&str, &str); 2] = [("?", "keys"), ("q", "quit")];
+
+/// The keys of each scope, in the order of the hints on the bottom row.
 pub const KEYS: &[Key] = &[
     Key {
-        keys: "q, Ctrl-C",
-        action: "Quit",
-        hint: Some(("q", "quit")),
-    },
-    Key {
+        scope: Scope::List,
         keys: "j, k",
         action: "Move the selection a row. The arrow keys work too",
         hint: Some(("j k", "move")),
     },
     Key {
+        scope: Scope::List,
         keys: "h, l",
-        action: "Shut or open the selected group. h on a shut one goes to its parent",
+        action: "Shut or open the group. h on a shut one goes to its parent",
         hint: Some(("h l", "fold")),
     },
     Key {
+        scope: Scope::List,
+        keys: "Enter",
+        action: "Open or shut the group, or the line of the rest",
+        hint: None,
+    },
+    Key {
+        scope: Scope::List,
         keys: "gg, G",
         action: "Go to the first or the last row",
         hint: None,
     },
     Key {
+        scope: Scope::List,
         keys: "Ctrl-d, Ctrl-u",
-        action: "Move half a page down or up. Ctrl-f and Ctrl-b move a page",
+        action: "Move half a page. Ctrl-f and Ctrl-b move a page",
         hint: None,
     },
     Key {
-        keys: "/",
-        action: "Type a filter. Enter keeps it, Esc clears it",
-        hint: Some(("/", "filter")),
-    },
-    Key {
-        keys: "Esc",
-        action: "Clear the filter",
-        hint: None,
-    },
-    Key {
-        keys: "s",
-        action: "Sort by the next column: cpu, gpu, mem, pid, name",
-        hint: Some(("s", "sort")),
-    },
-    Key {
-        keys: "t",
-        action: "Go to the next layout: tree, apps, list",
-        hint: Some(("t", "layout")),
-    },
-    Key {
-        keys: "Enter",
-        action: "Open or shut the selected group or the line of the rest",
-        hint: None,
-    },
-    Key {
+        scope: Scope::List,
         keys: "d",
         action: "End the selected process, after you answer y",
         hint: Some(("d", "kill")),
     },
     Key {
-        keys: "1 to 5",
-        action: "Show or hide the cpu, mem, net, disk or gpu panel",
-        hint: Some(("1-5", "panels")),
+        scope: Scope::Any,
+        keys: "1 to 7",
+        action: "Go to a pane by its number, and show it if it is hidden",
+        hint: Some(("1-7", "pane")),
     },
     Key {
-        keys: "Mouse",
-        action: "Wheel to move, click a row to select it, click a panel title to hide it",
+        scope: Scope::Any,
+        keys: "Ctrl-w h j k l",
+        action: "Go to the pane on that side",
+        hint: Some(("^w hjkl", "side")),
+    },
+    Key {
+        scope: Scope::Any,
+        keys: "Tab, Shift-Tab",
+        action: "Go to the next or the previous pane",
         hint: None,
     },
     Key {
+        scope: Scope::Any,
+        keys: "x",
+        action: "Hide the pane",
+        hint: Some(("x", "hide")),
+    },
+    Key {
+        scope: Scope::Any,
+        keys: "/",
+        action: "Type a filter. Enter keeps it, Esc clears it",
+        hint: Some(("/", "filter")),
+    },
+    Key {
+        scope: Scope::Any,
+        keys: "s",
+        action: "Sort by the next column: cpu, gpu, mem, pid, name",
+        hint: Some(("s", "sort")),
+    },
+    Key {
+        scope: Scope::Any,
+        keys: "t",
+        action: "Go to the next layout: tree, apps, list",
+        hint: Some(("t", "layout")),
+    },
+    Key {
+        scope: Scope::Any,
+        keys: "Esc",
+        action: "Go back to proc. In proc, clear the filter",
+        hint: None,
+    },
+    Key {
+        scope: Scope::Any,
+        keys: "Mouse",
+        action: "Wheel to move, click to go to a pane or to select a row",
+        hint: None,
+    },
+    Key {
+        scope: Scope::Any,
         keys: "?",
         action: "Show this list",
-        hint: Some(("?", "keys")),
+        hint: None,
+    },
+    Key {
+        scope: Scope::Any,
+        keys: "q, Ctrl-C",
+        action: "Quit",
+        hint: None,
     },
 ];
 
-/// Draws the list of every key in a framed panel in the middle of `area`.
+/// Draws the list of every key in a framed panel in the middle of `area`, each scope under its
+/// heading.
 pub fn draw(buf: &mut Buffer, area: Rect) {
+    let mut lines: Vec<(&str, &str)> = Vec::new();
+    for scope in Scope::ALL {
+        if !lines.is_empty() {
+            lines.push(("", ""));
+        }
+        lines.push((scope.heading(), ""));
+        let keys = KEYS.iter().filter(|key| key.scope == scope);
+        lines.extend(keys.map(|key| (key.keys, key.action)));
+    }
     let longest = KEYS
         .iter()
         .map(|key| key.action.chars().count())
         .max()
         .unwrap_or(0);
     let width = (KEY_WIDTH + u16::try_from(longest).unwrap_or(u16::MAX) + 4).min(area.width);
-    let height = (u16::try_from(KEYS.len()).unwrap_or(u16::MAX) + 2).min(area.height);
+    let height = (u16::try_from(lines.len()).unwrap_or(u16::MAX) + 2).min(area.height);
     let frame = Rect::new(
         area.x + (area.width - width) / 2,
         area.y + (area.height - height) / 2,
@@ -113,19 +187,24 @@ pub fn draw(buf: &mut Buffer, area: Rect) {
     Clear.render(frame, buf);
     let inner = panel(buf, frame, "keys", "any key closes", true);
     let action_width = usize::from(inner.width.saturating_sub(KEY_WIDTH));
-    for (y, key) in (inner.y..inner.bottom()).zip(KEYS) {
+    for (y, (keys, action)) in (inner.y..inner.bottom()).zip(lines) {
+        let colour = if action.is_empty() {
+            theme::SUBTLE
+        } else {
+            theme::GOLD
+        };
         buf.set_stringn(
             inner.x + 1,
             y,
-            key.keys,
-            usize::from(KEY_WIDTH.min(inner.width)),
-            Style::new().fg(theme::GOLD).add_modifier(Modifier::BOLD),
+            keys,
+            usize::from(inner.width - 1),
+            Style::new().fg(colour).add_modifier(Modifier::BOLD),
         );
         if action_width > 0 {
             buf.set_stringn(
                 inner.x + KEY_WIDTH,
                 y,
-                key.action,
+                action,
                 action_width,
                 Style::new().fg(theme::TEXT),
             );

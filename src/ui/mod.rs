@@ -19,7 +19,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::Block;
 
-use crate::app::{App, Panel};
+use crate::app::{App, Pane};
 use crate::theme;
 
 /// How a panel that only reads the state draws itself.
@@ -30,14 +30,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     frame.render_widget(Block::new().style(Style::new().bg(theme::BASE)), area);
     chrome::top(frame, area, app);
     let areas = layout::split(area, app.shown);
-    app.proc_area = areas.proc;
-    app.panel_areas = [
-        (Panel::Cpu, areas.cpu),
-        (Panel::Mem, areas.mem),
-        (Panel::Net, areas.net),
-        (Panel::Disk, areas.disk),
-        (Panel::Gpu, areas.gpu),
-    ];
+    app.areas = areas.list();
+    if app.area(app.focus).is_empty() && app.focus != Pane::Proc {
+        app.notice = Some(format!("{} has no room here", app.focus.name()));
+        app.focus = Pane::Proc;
+    }
     let buf = frame.buffer_mut();
     let small: [(Rect, Draw); 5] = [
         (areas.cpu, cpu::draw),
@@ -154,11 +151,59 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_bottom_row_shows_a_notice_after_the_keys() {
+    fn the_bottom_row_shows_a_notice_on_a_narrow_screen_too() {
         let mut app = with_processes();
         app.notice = Some("sent TERM to 1".into());
-        let bottom = row(&render(&mut app, 160, 24), 23);
+        let bottom = row(&render(&mut app, 48, 24), 23);
         assert!(bottom.contains("sent TERM to 1"), "{bottom}");
+    }
+
+    #[test]
+    fn a_pane_with_no_room_gives_the_keys_back() {
+        let mut app = with_processes();
+        key(&mut app, crossterm::event::KeyCode::Char('7'));
+        let screen = render(&mut app, 80, 24);
+        assert_eq!(app.focus, Pane::Proc);
+        assert!(row(&screen, 23).contains("detail has no room"));
+    }
+
+    #[test]
+    fn the_bottom_row_names_the_pane_and_the_keys_that_act_in_it() {
+        let mut app = with_processes();
+        let bottom = row(&render(&mut app, 160, 50), 49);
+        assert!(bottom.starts_with(" 6 proc "), "{bottom}");
+        assert!(
+            bottom.contains("h l fold") && bottom.contains("d kill"),
+            "{bottom}"
+        );
+        key(&mut app, crossterm::event::KeyCode::Char('1'));
+        let bottom = row(&render(&mut app, 160, 50), 49);
+        assert!(bottom.starts_with(" 1 cpu "), "{bottom}");
+        assert!(
+            bottom.contains("x hide") && !bottom.contains("fold"),
+            "{bottom}"
+        );
+    }
+
+    #[test]
+    fn a_narrow_bottom_row_drops_whole_hints_and_keeps_help_and_quit() {
+        let mut app = with_processes();
+        let bottom = row(&render(&mut app, 48, 60), 59);
+        assert!(
+            bottom.trim_end().ends_with("fold  ? keys  q quit"),
+            "{bottom}"
+        );
+    }
+
+    #[test]
+    fn the_top_row_names_the_hidden_panes_by_their_keys() {
+        let mut app = with_processes();
+        assert!(!row(&render(&mut app, 160, 50), 0).contains("hidden"));
+        for c in ['3', 'x', '5', 'x'] {
+            key(&mut app, crossterm::event::KeyCode::Char(c));
+        }
+        let top = row(&render(&mut app, 160, 50), 0);
+        assert!(top.contains("hidden 3 net 5 gpu"), "{top}");
     }
 
     #[test]
