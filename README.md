@@ -6,13 +6,21 @@ A system monitor for the terminal. One screen shows the CPU, memory, network, di
 
 ## Install
 
+On macOS, with Homebrew:
+
+```sh
+brew install gf6599/tap/lazymon
+```
+
+Each [release](https://github.com/GF6599/lazymon/releases) also carries archives for macOS and Linux, on Intel and ARM. The Linux binaries are static, so they run on any distribution.
+
 From a clone, with Rust 1.95 or later:
 
 ```sh
 cargo install --path . --locked
 ```
 
-lazymon is built and tested on macOS. The GPU panel reads Apple silicon only, and says so on other machines.
+The tests run on macOS and on Linux. The GPU panel reads Apple silicon only, and shows `unavailable` on other machines.
 
 ## Usage
 
@@ -71,12 +79,12 @@ A file with an unknown theme or an unknown key stops lazymon at startup with a m
 ## How it reads the machine
 
 - **CPU.** The graph is the whole CPU, and the meters beside it are the cores. A process figure is a share of one core, so a process busy on four cores reads 400.
-- **Tree layout.** Each process sits under its parent. A parent row shows the total of its group, and groups rank by that total over the last 5 seconds, so the heaviest one stays on top and one busy moment moves no row. A process or a group gets a row from 1 % of a core or of the GPU, or from 100 MB when you sort by memory. A group shows its first 5 such children, and one `+N more` line holds the sum of the others. Idle parents that lead to one busy child share its row, such as `login › zsh › btop`. `launchd` has no row, because every process descends from it.
-- **Apps layout.** The same tree under one header per app, named after the outermost `.app` of the program path. It joins the parts that macOS starts separately. The programs of the system share the header `macOS`, and a virtual machine has its own. Web pages of Safari run from a system path, so they count as `macOS`.
+- **Tree layout.** Each process sits under its parent. A parent row shows the total of its group, and groups rank by that total over the last 5 seconds, so the heaviest one stays on top and one busy moment moves no row. A process or a group gets a row from 1 % of a core or of the GPU, or from 100 MB when you sort by memory. A group shows its first 5 such children, and one `+N more` line holds the sum of the others. Idle parents that lead to one busy child share its row, such as `login › zsh › btop`. `launchd` has no row, because every process descends from it. The same is true of `systemd` on Linux.
+- **Apps layout.** The same tree under one header per app, named after the outermost `.app` of the program path. It joins the parts that macOS starts separately. The programs of the system share the header `macOS`, and a virtual machine has its own. Web pages of Safari run from a system path, so they count as `macOS`. An app that another app starts has a header of its own. On Linux each program without a parent in the list is an app.
 - **List layout.** Each process alone. A filter always shows its matches this way, by name or pid in any case.
 - **Processes of other users.** macOS hides about a quarter of the processes from a normal user, such as `WindowServer`. lazymon reads those through `ps` every 2 seconds, so their CPU moves more slowly than the rest.
 - **Selection.** The top row stays selected until you move. After a move, the selection follows its process when the order or the layout changes. When the process goes quiet, the line that holds it is selected until it is busy again.
-- **Detail pane.** The pane shows the totals of the selected group, then its process alone: its command line, parent, user, run time, CPU time, thread count and state, and graphs of its CPU, memory and GPU over the last 2 minutes. lazymon keeps those 2 minutes for every process, so the graphs show what they have as soon as you select a row. A wide screen puts the pane right of the tree, and a narrow one puts it under the tree when the tree keeps 10 rows. sysinfo gives a thread count on Linux only, so lazymon asks `ps` for the selected process. macOS hides the times and the command of some system processes, such as `launchd`, and the pane shows `-` for them.
+- **Detail pane.** The pane shows the totals of the selected group, then its process alone: its command line, parent, user, run time, CPU time, thread count and state, and graphs of its CPU, memory and GPU over the last 2 minutes. lazymon keeps those 2 minutes for every process, so the graphs show what they have as soon as you select a row. A wide screen puts the pane right of the tree, and a narrow one puts it under the tree when the tree keeps 10 rows. On macOS the thread count comes from `ps`. macOS hides the times and the command of some system processes, such as `launchd`, and the pane shows `-` for them.
 - **Reading back.** A graph pane that you read back shows all its figures as they were at that moment, such as the meters of the cores, and the title says how long ago it was. The pane stays on the moment while new samples arrive, and the moment goes with you to another graph. The process list keeps no past, so a return to it ends the moment.
 - **Disk.** On macOS the panel follows the data volume, where your files live, and not the sealed system volume at `/`.
 - **GPU.** The figures come from the I/O registry through `ioreg`, which needs no root. Apple does not document those keys, so when a macOS release drops them the panel shows `unavailable` and the rest of lazymon works. The `gpu%` of a process comes from the same registry: the GPU time of its queues over the last tick. Work on several queues can overlap, so one process can pass 100. Where the registry lists no GPU clients, the column shows `-`.
