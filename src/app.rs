@@ -428,7 +428,7 @@ impl App {
                 self.rebuild();
             }
             KeyCode::Char('t') => {
-                self.view.flat = !self.view.flat;
+                self.view.shape = self.view.shape.next();
                 self.rebuild();
             }
             KeyCode::Char('k') => {
@@ -461,6 +461,7 @@ impl App {
 pub(crate) mod tests {
     use super::*;
     use crate::sample::{Process, Sample};
+    use crate::tree::Shape;
 
     pub fn process(pid: u32, parent: Option<u32>, cpu: f32) -> Process {
         Process {
@@ -468,6 +469,7 @@ pub(crate) mod tests {
             parent,
             name: format!("p{pid}"),
             user: "dev".into(),
+            path: String::new(),
             cpu,
             gpu: Some(0.0),
             memory: 1 << 20,
@@ -556,7 +558,9 @@ pub(crate) mod tests {
         press_char(&mut app, 's');
         assert_eq!(app.view.sort, crate::tree::Sort::Gpu);
         press_char(&mut app, 't');
-        assert!(app.view.flat);
+        assert_eq!(app.view.shape, Shape::Apps);
+        press_char(&mut app, 't');
+        assert_eq!(app.view.shape, Shape::List);
     }
 
     #[test]
@@ -793,6 +797,26 @@ pub(crate) mod tests {
         assert_eq!(app.rows[app.selected].name, "+2 more");
         app.apply(group(30.0));
         assert_eq!(selected_pid(&app), 3);
+    }
+
+    #[test]
+    fn the_selection_stays_on_its_process_in_every_shape() {
+        let mut app = App::new("host".into());
+        let mut parts = vec![
+            process(5, None, 9.0),
+            process(6, None, 3.0),
+            process(7, None, 8.0),
+        ];
+        for part in &mut parts[..2] {
+            part.path = "/Applications/Brave.app/Contents/MacOS/Brave".into();
+        }
+        app.apply(reading_of(parts));
+        press(&mut app, KeyCode::End, KeyModifiers::NONE);
+        assert_eq!(selected_pid(&app), 6);
+        for _ in 0..3 {
+            press_char(&mut app, 't');
+            assert_eq!(selected_pid(&app), 6);
+        }
     }
 
     #[test]

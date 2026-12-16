@@ -60,8 +60,8 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         keys: "t",
-        action: "Switch between the tree and a flat list",
-        hint: Some(("t", "tree")),
+        action: "Go to the next layout: tree, apps, list",
+        hint: Some(("t", "layout")),
     },
     Key {
         keys: "Enter",

@@ -1,5 +1,6 @@
 //! Orders the processes for the proc panel: as a tree or as a flat list, sorted and filtered. The
-//! tree ranks each group by its total, folds the quiet ones and limits the children of the rest.
+//! apps shape joins the parts of one app, which macOS starts as separate processes. Both shapes
+//! rank each group by its total, folds the quiet ones and limits the children of the rest.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -53,22 +54,64 @@ impl Sort {
     }
 }
 
+/// How the rows group the processes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Shape {
+    /// Each process under its parent.
+    #[default]
+    Tree,
+    /// The tree with one header per app, and one for macOS.
+    Apps,
+    /// Each process alone.
+    List,
+}
+
+impl Shape {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Tree => Self::Apps,
+            Self::Apps => Self::List,
+            Self::List => Self::Tree,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Tree => "tree",
+            Self::Apps => "apps",
+            Self::List => "list",
+        }
+    }
+}
+
 /// How the proc panel shows the processes.
 #[derive(Debug, Clone, Default)]
 pub struct View {
     pub sort: Sort,
-    /// A flat list when true.
-    pub flat: bool,
+    pub shape: Shape,
     /// Text that a name or a pid must hold. A filter shows a flat list of the matches.
     pub filter: String,
     /// The rows that the reader opened or shut against the default.
     pub toggled: HashSet<Key>,
 }
 
+impl View {
+    /// The shape on the screen. A filter always lists its matches.
+    pub fn shown(&self) -> Shape {
+        if self.filter.is_empty() {
+            self.shape
+        } else {
+            Shape::List
+        }
+    }
+}
+
 /// What a row stands for. It stays the same when the order changes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Key {
     Process(u32),
+    /// The header of an app whose parts have no parent in common.
+    App(String),
     /// The children of a group past the first ones.
     More(Box<Key>),
     /// The quiet groups of the top level.
@@ -118,6 +161,8 @@ pub struct Row {
     pub key: Key,
     /// `None` on a line that stands for several groups.
     pub process: Option<Process>,
+    /// Whether the row is the header of an app.
+    pub head: bool,
     /// The name of the process, with the idle parents that lead only to it before it.
     pub name: String,
     /// The lines of the tree before the name.
@@ -135,7 +180,7 @@ pub struct Row {
 /// ranks by it, so one busy tick moves no row, and each row shows its load of now.
 pub fn rows(processes: &[Process], steady: &[Load], view: &View) -> Vec<Row> {
     let filter = view.filter.to_lowercase();
-    if view.flat || !filter.is_empty() {
+    if view.shown() == Shape::List {
         let mut list: Vec<&Process> = processes
             .iter()
             .filter(|p| {
@@ -144,12 +189,19 @@ pub fn rows(processes: &[Process], steady: &[Load], view: &View) -> Vec<Row> {
                     || p.pid.to_string().contains(&filter)
             })
             .collect();
-        list.sort_by(|a, b| compare(a, b, Load::of(a), Load::of(b), view.sort));
+        list.sort_by(|a, b| {
+            compare(
+                Rank::of(a, Load::of(a)),
+                Rank::of(b, Load::of(b)),
+                view.sort,
+            )
+        });
         return list
             .into_iter()
             .map(|process| Row {
                 key: Key::Process(process.pid),
                 process: Some(process.clone()),
+                head: false,
                 name: process.name.clone(),
                 branch: String::new(),
                 count: 1,
@@ -184,10 +236,8 @@ pub fn rows(processes: &[Process], steady: &[Load], view: &View) -> Vec<Row> {
     let total = |i: usize| totals[i].unwrap_or_default();
     let by_view = |a: &usize, b: &usize| {
         compare(
-            &processes[*a],
-            &processes[*b],
-            total(*a),
-            total(*b),
+            Rank::of(&processes[*a], total(*a)),
+            Rank::of(&processes[*b], total(*b)),
             view.sort,
         )
     };
@@ -203,23 +253,70 @@ pub fn rows(processes: &[Process], steady: &[Load], view: &View) -> Vec<Row> {
         view,
     };
     let mut rows = Vec::new();
-    tree.top(&roots, &mut rows);
+    if view.shape == Shape::Apps {
+        tree.apps(&roots, &mut rows);
+    } else {
+        tree.top(&roots, &mut rows);
+    }
     rows
 }
 
-/// Orders two processes by the sort of the view, with the load that each one ranks by.
-fn compare(a: &Process, b: &Process, a_load: Load, b_load: Load, sort: Sort) -> Ordering {
-    let gpu = |load: Load| load.gpu.unwrap_or(0.0);
-    let by_cpu = b_load.cpu.total_cmp(&a_load.cpu);
-    let by_memory = b_load.memory.cmp(&a_load.memory);
+/// What a process or an app ranks by.
+#[derive(Clone, Copy)]
+struct Rank<'a> {
+    name: &'a str,
+    pid: u32,
+    load: Load,
+}
+
+impl<'a> Rank<'a> {
+    fn of(process: &'a Process, load: Load) -> Self {
+        Self {
+            name: &process.name,
+            pid: process.pid,
+            load,
+        }
+    }
+}
+
+fn compare(a: Rank, b: Rank, sort: Sort) -> Ordering {
+    let gpu = |rank: Rank| rank.load.gpu.unwrap_or(0.0);
+    let by_cpu = b.load.cpu.total_cmp(&a.load.cpu);
+    let by_memory = b.load.memory.cmp(&a.load.memory);
     let order = match sort {
         Sort::Cpu => by_cpu.then(by_memory),
-        Sort::Gpu => gpu(b_load).total_cmp(&gpu(a_load)).then(by_cpu),
+        Sort::Gpu => gpu(b).total_cmp(&gpu(a)).then(by_cpu),
         Sort::Memory => by_memory.then(by_cpu),
         Sort::Pid => Ordering::Equal,
         Sort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
     };
     order.then(a.pid.cmp(&b.pid))
+}
+
+/// The app that the program at `path` belongs to: the outermost bundle of its path, or `macOS`
+/// for a part of the system. `None` for a tool of its own, such as `herdr`.
+fn app_of(path: &str) -> Option<&str> {
+    const SYSTEM: [&str; 5] = ["/System/", "/usr/", "/bin/", "/sbin/", "/Library/Apple/"];
+    // Each app that runs a virtual machine starts it through this part of the system.
+    if path.ends_with("/com.apple.Virtualization.VirtualMachine") {
+        return Some("virtual machine");
+    }
+    let bundle = path.split_once(".app/").map(|(before, _)| before);
+    let part_of_system = SYSTEM.iter().any(|root| path.starts_with(root));
+    if part_of_system
+        && !path.starts_with("/usr/local/")
+        && !bundle.is_some_and(|bundle| bundle.contains("/Applications/"))
+    {
+        return Some("macOS");
+    }
+    bundle.and_then(|bundle| bundle.rsplit('/').next())
+}
+
+/// One app of the apps shape, with its processes that have no parent in the app.
+struct App {
+    name: String,
+    roots: Vec<usize>,
+    total: Load,
 }
 
 /// The load of a process and all its descendants, kept in `totals` so each is summed once.
@@ -248,6 +345,91 @@ impl Tree<'_> {
     fn top(&self, roots: &[usize], rows: &mut Vec<Row>) {
         let busy = self.busy(roots);
         self.list(roots, &busy, &Key::Rest, None, rows);
+    }
+
+    /// Adds one header per busy app with its processes, then one line for the quiet apps.
+    fn apps(&self, roots: &[usize], rows: &mut Vec<Row>) {
+        let mut apps: Vec<App> = Vec::new();
+        let mut index: HashMap<&str, usize> = HashMap::new();
+        for &root in roots {
+            let process = &self.processes[root];
+            let name = app_of(&process.path).unwrap_or(&process.name);
+            let at = *index.entry(name).or_insert_with(|| {
+                apps.push(App {
+                    name: name.to_owned(),
+                    roots: Vec::new(),
+                    total: Load::default(),
+                });
+                apps.len() - 1
+            });
+            apps[at].roots.push(root);
+            apps[at].total = apps[at].total.plus(self.total(root));
+        }
+        let first = |app: &App| app.roots.iter().map(|&i| self.processes[i].pid).min();
+        apps.sort_by(|a, b| {
+            let [a, b] = [a, b].map(|app| Rank {
+                name: &app.name,
+                pid: first(app).unwrap_or(0),
+                load: app.total,
+            });
+            compare(a, b, self.view.sort)
+        });
+        let (busy, quiet): (Vec<&App>, Vec<&App>) = apps
+            .iter()
+            .partition(|app| !app.total.quiet(self.view.sort));
+        let open = self.view.toggled.contains(&Key::Rest);
+        let line = quiet.len() > 1 && !busy.is_empty();
+        let shown = if open || !line {
+            apps.iter().collect()
+        } else {
+            busy
+        };
+        for app in shown {
+            self.app(app, rows);
+        }
+        if line {
+            let rest: Vec<usize> = quiet.iter().flat_map(|app| &app.roots).copied().collect();
+            rows.push(self.others(Key::Rest, open, String::new(), &rest));
+        }
+    }
+
+    /// Adds the header of `app` and its processes. An app with one main process has that
+    /// process as its header, so the reader can select it and end it.
+    fn app(&self, app: &App, rows: &mut Vec<Row>) {
+        if let [root] = app.roots[..] {
+            let at = rows.len();
+            self.walk(root, None, rows);
+            let header = &mut rows[at];
+            header.head = true;
+            if let Some(rest) = header.name.strip_prefix(&self.processes[root].name) {
+                header.name = format!("{}{rest}", app.name);
+            }
+            return;
+        }
+        let key = Key::App(app.name.clone());
+        let group = self.group(&app.roots);
+        let mut header = self.row(
+            key.clone(),
+            None,
+            app.name.clone(),
+            String::new(),
+            group.len(),
+            &group,
+        );
+        header.head = true;
+        rows.push(header);
+        self.below(&app.roots, &key, "", rows);
+    }
+
+    /// The line that stands for the groups `rest`, or that shuts them again when `open`.
+    fn others(&self, key: Key, open: bool, branch: String, rest: &[usize]) -> Row {
+        let group = if open { Vec::new() } else { self.group(rest) };
+        let name = if open {
+            "− fewer".to_owned()
+        } else {
+            format!("+{} more", group.len())
+        };
+        self.row(key, None, name, branch, 1, &group)
     }
 
     /// Adds the children of `key` under it, unless the group is shut.
@@ -295,13 +477,7 @@ impl Tree<'_> {
             return;
         }
         let branch = indent.map_or_else(String::new, |indent| format!("{indent}└─"));
-        let group = if open { Vec::new() } else { self.group(&rest) };
-        let name = if open {
-            "− fewer".to_owned()
-        } else {
-            format!("+{} more", group.len())
-        };
-        rows.push(self.row(more.clone(), None, name, branch, 1, &group));
+        rows.push(self.others(more.clone(), open, branch, &rest));
     }
 
     /// Adds the process `i` with its group. `place` is the indent of its siblings and whether
@@ -350,6 +526,7 @@ impl Tree<'_> {
         Row {
             key,
             process,
+            head: false,
             name,
             branch,
             count,
@@ -397,6 +574,7 @@ mod tests {
             parent,
             name: format!("p{pid}"),
             user: "dev".into(),
+            path: String::new(),
             cpu,
             gpu: Some(0.0),
             memory: 1,
@@ -465,7 +643,7 @@ mod tests {
         ];
         assert_eq!(order(&tree(&processes)), vec![(6, ""), (5, "")]);
         let flat = View {
-            flat: true,
+            shape: Shape::List,
             ..View::default()
         };
         assert_eq!(pids(&rows(&processes, &flat)), vec![6, 5, 1]);
@@ -474,7 +652,7 @@ mod tests {
     #[test]
     fn a_flat_row_shows_the_process_alone() {
         let view = View {
-            flat: true,
+            shape: Shape::List,
             ..View::default()
         };
         let rows = rows(&[process(1, None, 1.0), process(2, Some(1), 7.0)], &view);
@@ -526,6 +704,148 @@ mod tests {
         assert_eq!(more.branch, "└─");
         assert_eq!(more.process, None);
         assert_eq!(rows[0].count, 11);
+    }
+
+    fn at(pid: u32, cpu: f32, path: &str) -> Process {
+        let mut process = process(pid, Some(1), cpu);
+        process.path = path.into();
+        process
+    }
+
+    /// launchd, an app in two parts, an app with a helper, a tool and two parts of macOS.
+    fn machine() -> Vec<Process> {
+        let mut helper = process(21, Some(20), 30.0);
+        helper.path = "/Applications/Zen.app/Contents/MacOS/plugin.app/plugin".into();
+        vec![
+            process(1, Some(0), 0.3),
+            at(
+                10,
+                4.0,
+                "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            ),
+            at(
+                11,
+                3.0,
+                "/Applications/Brave Browser.app/Contents/Helpers/updater",
+            ),
+            at(20, 2.0, "/Applications/Zen.app/Contents/MacOS/zen"),
+            helper,
+            at(30, 9.0, "/opt/homebrew/bin/herdr"),
+            at(
+                40,
+                6.0,
+                "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock",
+            ),
+            at(41, 2.0, "/usr/libexec/logd"),
+        ]
+    }
+
+    fn apps() -> View {
+        View {
+            shape: Shape::Apps,
+            ..View::default()
+        }
+    }
+
+    #[test]
+    fn the_apps_shape_joins_the_parts_of_an_app_and_of_macos() {
+        let rows = rows(&machine(), &apps());
+        assert_eq!(
+            names(&rows),
+            [
+                "Zen",
+                "p21",
+                "p30",
+                "macOS",
+                "p40",
+                "p41",
+                "Brave Browser",
+                "p10",
+                "p11"
+            ]
+        );
+        let heads: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.head)
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(heads, ["Zen", "p30", "macOS", "Brave Browser"]);
+        let brave = &rows[6];
+        assert_eq!(brave.key, Key::App("Brave Browser".into()));
+        assert_eq!((brave.load.cpu, brave.count), (7.0, 2));
+        assert_eq!(brave.process, None);
+    }
+
+    #[test]
+    fn the_header_of_an_app_with_one_main_process_is_that_process() {
+        let rows = rows(&machine(), &apps());
+        assert_eq!(rows[0].key, Key::Process(20));
+        assert_eq!(rows[0].load.cpu, 32.0);
+    }
+
+    #[test]
+    fn quiet_apps_share_the_last_line_and_open_on_it() {
+        let mut processes = machine();
+        processes.push(at(50, 0.0, "/Applications/Mail.app/Contents/MacOS/Mail"));
+        processes.push(at(
+            51,
+            0.0,
+            "/Applications/Raycast.app/Contents/MacOS/Raycast",
+        ));
+        let shut = rows(&processes, &apps());
+        assert_eq!(shut.last().unwrap().name, "+2 more");
+        let view = View {
+            toggled: HashSet::from([Key::Rest]),
+            ..apps()
+        };
+        let open = rows(&processes, &view);
+        assert_eq!(open.len(), shut.len() + 2);
+        assert_eq!(open.last().unwrap().name, "− fewer");
+    }
+
+    #[test]
+    fn a_path_names_its_app() {
+        let cases = [
+            (
+                "/Applications/Zen.app/Contents/MacOS/plugin.app/plugin",
+                Some("Zen"),
+            ),
+            (
+                "/Users/dev/build/airi.app/Contents/MacOS/airi",
+                Some("airi"),
+            ),
+            (
+                "/System/Applications/Mail.app/Contents/MacOS/Mail",
+                Some("Mail"),
+            ),
+            (
+                "/System/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari",
+                Some("Safari"),
+            ),
+            (
+                "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+                Some("macOS"),
+            ),
+            ("/usr/libexec/logd", Some("macOS")),
+            ("/sbin/launchd", Some("macOS")),
+            ("/usr/local/bin/tool", None),
+            ("/opt/homebrew/bin/herdr", None),
+            ("", None),
+            (
+                "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine",
+                Some("virtual machine"),
+            ),
+        ];
+        for (path, app) in cases {
+            assert_eq!(app_of(path), app, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_shapes_cycle() {
+        assert_eq!(Shape::Tree.next(), Shape::Apps);
+        assert_eq!(Shape::Apps.next(), Shape::List);
+        assert_eq!(Shape::List.next(), Shape::Tree);
     }
 
     #[test]
@@ -715,7 +1035,7 @@ mod tests {
     #[test]
     fn a_flat_view_sorts_every_process_without_branches() {
         let view = View {
-            flat: true,
+            shape: Shape::List,
             ..View::default()
         };
         let rows = rows(&[process(1, None, 1.0), process(2, Some(1), 7.0)], &view);
@@ -739,7 +1059,7 @@ mod tests {
         let sorted = |sort| {
             let view = View {
                 sort,
-                flat: true,
+                shape: Shape::List,
                 ..View::default()
             };
             pids(&rows(&all, &view))

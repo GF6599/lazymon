@@ -22,6 +22,8 @@ struct Figures {
     memory: u64,
     /// The CPU time since the start, in hundredths of a second.
     time: u64,
+    /// The path of the program.
+    path: String,
 }
 
 #[derive(Debug)]
@@ -94,6 +96,7 @@ impl Reader {
         process.parent = Some(figures.parent);
         process.user.clone_from(&figures.user);
         process.memory = figures.memory;
+        process.path.clone_from(&figures.path);
         process.cpu = self.shares.get(&process.pid).copied().unwrap_or(0.0);
     }
 }
@@ -101,7 +104,7 @@ impl Reader {
 fn run() -> Option<Snapshot> {
     let at = Instant::now();
     let output = Command::new("/bin/ps")
-        .args(["-axo", "pid=,ppid=,user=,rss=,time="])
+        .args(["-axo", "pid=,ppid=,user=,rss=,time=,comm="])
         .output()
         .ok()
         .filter(|output| output.status.success())?;
@@ -116,12 +119,19 @@ fn parse(text: &str) -> HashMap<u32, Figures> {
 }
 
 fn parse_line(line: &str) -> Option<(u32, Figures)> {
-    let mut words = line.split_whitespace();
+    // The path comes last, because it can hold spaces.
+    let mut rest = line;
+    let mut words = std::iter::from_fn(|| {
+        let (word, after) = rest.trim_start().split_once(' ')?;
+        rest = after;
+        Some(word)
+    });
     let pid = words.next()?.parse().ok()?;
     let parent = words.next()?.parse().ok()?;
     let user = printable(words.next()?);
     let memory = words.next()?.parse::<u64>().ok()? * 1_024;
     let time = hundredths(words.next()?)?;
+    let path = printable(rest.trim());
     Some((
         pid,
         Figures {
@@ -129,6 +139,7 @@ fn parse_line(line: &str) -> Option<(u32, Figures)> {
             user,
             memory,
             time,
+            path,
         },
     ))
 }
@@ -151,10 +162,10 @@ mod tests {
     use super::*;
     use crate::app::tests::process;
 
-    /// Three lines of `ps -axo pid=,ppid=,user=,rss=,time=`, 2026-12-16.
-    const SAMPLE: &str = "    1     0 root              18880  24:12.36
-  416     1 _windowserver     62256 1342:02.06
-  709     1 dev              614000   0:42.76
+    /// Three lines of `ps -axo pid=,ppid=,user=,rss=,time=,comm=`, 2026-12-16.
+    const SAMPLE: &str = "    1     0 root              18880  24:12.36 /sbin/launchd
+  416     1 _windowserver     62256 1342:02.06 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  709     1 dev              614000   0:42.76 /Applications/Brave Browser.app/Contents/MacOS/Brave Browser
 ";
 
     fn snapshot(at: Instant, text: &str) -> Snapshot {
@@ -182,7 +193,13 @@ mod tests {
                 user: "_windowserver".into(),
                 memory: 62_256 * 1_024,
                 time: (1_342 * 60 + 2) * 100 + 6,
+                path: "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
+                    .into(),
             })
+        );
+        assert_eq!(
+            rows.get(&709).map(|f| f.path.as_str()),
+            Some("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser")
         );
     }
 
@@ -203,6 +220,7 @@ mod tests {
         reader.fill(&mut server);
         assert_eq!(server.parent, Some(1));
         assert_eq!(server.user, "_windowserver");
+        assert!(server.path.ends_with("/WindowServer"));
         assert_eq!(server.memory, 62_256 * 1_024);
         assert!((server.cpu - 30.0).abs() < 0.01, "{}", server.cpu);
     }
