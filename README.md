@@ -6,7 +6,7 @@ A system monitor for the terminal. One screen shows the CPU, memory, network, di
 
 ## Install
 
-From a clone, with a Rust toolchain of 1.88 or later, because the code uses the let chains of the 2024 edition:
+From a clone, with Rust 1.95 or later:
 
 ```sh
 cargo install --path . --locked
