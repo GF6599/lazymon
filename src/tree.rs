@@ -318,9 +318,14 @@ fn compare(a: Rank, b: Rank, sort: Sort) -> Ordering {
 }
 
 /// The app that the program at `path` belongs to: the outermost bundle of its path, or `macOS`
-/// for a part of the system. `None` for a tool of its own, such as `herdr`.
+/// for a part of the system. `None` for a tool of its own, such as `herdr`, and for each program
+/// on Linux, where `/usr/` holds the installed programs too.
 fn app_of(path: &str) -> Option<&str> {
-    const SYSTEM: [&str; 5] = ["/System/", "/usr/", "/bin/", "/sbin/", "/Library/Apple/"];
+    const SYSTEM: &[&str] = if cfg!(target_os = "macos") {
+        &["/System/", "/usr/", "/bin/", "/sbin/", "/Library/Apple/"]
+    } else {
+        &[]
+    };
     // Each app that runs a virtual machine starts it through this part of the system.
     if path.ends_with("/com.apple.Virtualization.VirtualMachine") {
         return Some("virtual machine");
@@ -794,6 +799,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_apps_shape_joins_the_parts_of_an_app_and_of_macos() {
         let rows = rows(&machine(), &apps());
@@ -881,6 +887,7 @@ mod tests {
         assert_eq!(open.last().unwrap().name, "− fewer");
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_path_names_its_app() {
         let cases = [
@@ -916,6 +923,14 @@ mod tests {
         ];
         for (path, app) in cases {
             assert_eq!(app_of(path), app, "{path}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_of_the_system_is_an_app_of_its_own_on_linux() {
+        for path in ["/usr/bin/postgres", "/usr/lib/systemd/systemd", "/bin/sh"] {
+            assert_eq!(app_of(path), None, "{path}");
         }
     }
 
