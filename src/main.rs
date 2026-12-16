@@ -4,6 +4,7 @@
 //! main ─► run() ─► loop { draw → wait for a key or the next sample → apply }
 //!              ├── app    State: the samples, the selection, the focus
 //!              ├── gpu    Reads the Apple silicon GPU from the I/O registry
+//!              ├── ps     Reads the processes that the system hides from sysinfo
 //!              ├── sample Reads the machine and keeps the history
 //!              ├── signal Ends a process the reader chose
 //!              ├── ui     State → ratatui frame
@@ -13,6 +14,7 @@
 
 mod app;
 mod gpu;
+mod ps;
 mod sample;
 mod signal;
 mod theme;

@@ -121,12 +121,13 @@ pub struct Sampler {
     cpu_name: String,
     /// The GPU time of each process at the last reading, from [`crate::gpu::times`].
     gpu_times: Option<HashMap<u32, u64>>,
+    ps: crate::ps::Reader,
     last: Instant,
 }
 
 /// `text` with each control character as `?`. A process picks its own name, so a name could
 /// hold an escape sequence that the terminal would run instead of showing.
-fn printable(text: &str) -> String {
+pub fn printable(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { '?' } else { c })
         .collect()
@@ -191,6 +192,7 @@ impl Sampler {
             disk_name,
             cpu_name,
             gpu_times: crate::gpu::times(),
+            ps: crate::ps::Reader::new(),
             last: Instant::now(),
         })
     }
@@ -276,6 +278,7 @@ impl Sampler {
                 .unwrap_or_default()
         });
         self.gpu_times = gpu_times;
+        self.ps.poll();
         let system = &mut self.system;
         system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
         system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram().with_swap());
@@ -290,22 +293,26 @@ impl Sampler {
         let processes = system
             .processes()
             .values()
-            .map(|p| Process {
-                pid: p.pid().as_u32(),
-                parent: p.parent().map(|parent| parent.as_u32()),
-                name: printable(&p.name().to_string_lossy()),
-                // A user created after start has no name in the list, so it shows its number.
-                user: p.user_id().map_or_else(String::new, |id| {
-                    self.users
-                        .get_user_by_id(id)
-                        .map_or_else(|| (**id).to_string(), |user| printable(user.name()))
-                }),
-                cpu: p.cpu_usage(),
-                gpu: gpu_shares
-                    .as_ref()
-                    .map(|shares| shares.get(&p.pid().as_u32()).copied().unwrap_or(0.0)),
-                memory: p.memory(),
-                start: p.start_time(),
+            .map(|p| {
+                let mut process = Process {
+                    pid: p.pid().as_u32(),
+                    parent: p.parent().map(|parent| parent.as_u32()),
+                    name: printable(&p.name().to_string_lossy()),
+                    // A user created after start has no name in the list, so it shows its number.
+                    user: p.user_id().map_or_else(String::new, |id| {
+                        self.users
+                            .get_user_by_id(id)
+                            .map_or_else(|| (**id).to_string(), |user| printable(user.name()))
+                    }),
+                    cpu: p.cpu_usage(),
+                    gpu: gpu_shares
+                        .as_ref()
+                        .map(|shares| shares.get(&p.pid().as_u32()).copied().unwrap_or(0.0)),
+                    memory: p.memory(),
+                    start: p.start_time(),
+                };
+                self.ps.fill(&mut process);
+                process
             })
             .collect();
         Reading {
@@ -433,6 +440,17 @@ mod tests {
             a name with a line break 1x\n";
         assert_eq!(parse_threads(listing, 1), Some(2));
         assert_eq!(parse_threads("", 1), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_reading_has_the_user_and_the_memory_of_launchd() {
+        let reading = read_after_one_interval();
+        let launchd = reading.processes.iter().find(|p| p.pid == 1).unwrap();
+        assert_eq!(launchd.user, "root");
+        assert!(launchd.memory > 0);
+        let roots = reading.processes.iter().filter(|p| p.parent.is_none());
+        assert!(roots.count() < 10, "hidden processes have a parent too");
     }
 
     #[test]
