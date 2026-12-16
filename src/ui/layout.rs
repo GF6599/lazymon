@@ -76,7 +76,7 @@ pub fn split(area: Rect, shown: Shown) -> Areas {
     let per_row = if wide { small.len().max(1) } else { 2 };
     for group in small.chunks(per_row) {
         let row = if wide {
-            take(22, 7, 12)
+            take(15, 7, 9)
         } else {
             take(15, 6, 10)
         };
@@ -163,6 +163,14 @@ mod tests {
         let none = split(Rect::new(0, 0, 200, 50), only(&[]));
         assert!(none.proc.height > all.proc.height);
         assert_eq!((none.proc.y, none.proc.bottom()), (1, 49));
+    }
+
+    #[test]
+    fn a_wide_screen_gives_the_small_panels_seven_rows_and_proc_the_rest() {
+        let areas = split(Rect::new(0, 0, 164, 46), Shown::default());
+        assert_eq!(areas.mem.height, 7);
+        assert_eq!(areas.proc.y, areas.mem.bottom());
+        assert_eq!(areas.proc.bottom(), 45);
     }
 
     #[test]
