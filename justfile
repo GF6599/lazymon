@@ -10,10 +10,10 @@ default:
 run *args:
     cargo run -- "$@"
 
-# Record doc/demo.gif from demo.tape
+# Record doc/demo.gif from demo.tape, in a container that shows nothing of this machine
 [group('run')]
 demo:
-    cargo build --release
+    docker build -f demo/Dockerfile -t lazymon-demo .
     vhs demo.tape
 
 # Lint with warnings as errors

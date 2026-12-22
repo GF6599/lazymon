@@ -10,16 +10,22 @@ Set Height 860
 Set Theme "Rose Pine"
 Set Framerate 24
 Set TypingSpeed 120ms
-# T saves the theme, so the demo gets a config folder of its own.
-Env XDG_CONFIG_HOME "target/demo-config"
 
-Type "./target/release/lazymon"
+# The recording is public, so lazymon runs in a container that holds staged processes only. A
+# recording on the host would show its name and everything that runs on it.
+Hide
+Type "docker run --rm -it --init --hostname demo lazymon-demo"
+Enter
+Sleep 3s
+Show
+
+Type "lazymon"
 Enter
 # The graphs fill from the right, one sample every 500 ms.
 Sleep 12s
 Screenshot .tmp/demo-start.png
 
-Type "/ghostty"
+Type "/worker"
 Sleep 1.5s
 Enter
 Down 1
