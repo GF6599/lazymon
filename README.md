@@ -2,8 +2,6 @@
 
 A system monitor for the terminal. One screen shows the CPU, memory, network, disk and GPU as graphs over the last minutes, and a process tree under them that you can filter, sort, fold and end a process from. A pane beside the tree shows the selected process in depth.
 
-![lazymon demo](doc/demo.gif)
-
 ## Install
 
 On macOS, with Homebrew:
