@@ -2,6 +2,10 @@
 
 A system monitor for the terminal. One screen shows the CPU, memory, network, disk and GPU as graphs over the last minutes, and a process tree under them that you can filter, sort, fold and end a process from. A pane beside the tree shows the selected process in depth.
 
+![lazymon demo](doc/demo.gif)
+
+The recording runs in a Linux container with staged processes, so its GPU panel shows `unavailable`.
+
 ## Install
 
 On macOS, with Homebrew:
@@ -96,7 +100,7 @@ The box and braille characters look best in a terminal that draws them itself, s
 ```sh
 just check    # lint, tests, cargo-deny and the format check
 just run      # run from the source tree
-just demo     # record doc/demo.gif from demo.tape, with vhs and ttyd
+just demo     # record doc/demo.gif from demo.tape, with Docker, vhs and ttyd
 just ship     # build a release binary and install it to ~/self-made-bin
 ```
 
