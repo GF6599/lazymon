@@ -13,7 +13,7 @@ const FLOOR: f32 = 1024.0;
 
 /// Draws the pane and returns where its graph is.
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
-    let theme = app.theme;
+    let theme = app.palette();
     let inner = pane(buf, area, app, Pane::Net, "");
     let Some(last) = app.sample(Pane::Net) else {
         return Rect::default();

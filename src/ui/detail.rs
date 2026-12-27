@@ -86,7 +86,7 @@ impl Graphs {
     /// The graphs of `members` added up. `load` is their load of now, and `of` goes before each
     /// label.
     fn new(app: &App, of: &str, load: Load, members: &[(u32, u64)]) -> Self {
-        let theme = app.theme;
+        let theme = app.palette();
         let line = app.samples(members);
         let memory = if load.memory == 0 {
             "-".to_owned()
@@ -159,7 +159,7 @@ impl Graphs {
 }
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
-    let theme = app.theme;
+    let theme = app.palette();
     let Some(row) = app.rows.get(app.selected) else {
         pane(buf, area, app, Pane::Detail, "");
         return;
@@ -285,7 +285,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &App) {
 
 /// The pane of a line that stands for several groups: its name, its sum and its graphs.
 fn several(buf: &mut Buffer, inner: Rect, app: &App, row: &Row) {
-    let theme = app.theme;
+    let theme = app.palette();
     let width = usize::from(inner.width);
     let name = Style::new().fg(theme.marked()).add_modifier(Modifier::BOLD);
     buf.set_stringn(inner.x, inner.y, &row.name, width, name);

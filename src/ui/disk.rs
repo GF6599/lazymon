@@ -15,7 +15,7 @@ const RATE: u16 = 14;
 
 /// Draws the pane and returns where its graph is.
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
-    let theme = app.theme;
+    let theme = app.palette();
     let inner = pane(buf, area, app, Pane::Disk, &app.disk_name);
     let Some(last) = app.sample(Pane::Disk) else {
         return Rect::default();

@@ -1,6 +1,8 @@
 //! The colours. Rose Pine (main) matches `~/.claude/scripts/doc.css`, which owns the palette for
 //! every personal tool, so a colour change starts there.
 
+use std::sync::LazyLock;
+
 use ratatui::style::Color;
 
 /// The colours of a theme, each named by the Rose Pine role it fills.
@@ -25,6 +27,8 @@ pub struct Palette {
     pub leaf: Color,
     pub highlight_med: Color,
     pub highlight_high: Color,
+    /// One colour for every thin line, in place of the highlights that fill a ground.
+    line: Option<Color>,
 }
 
 impl Palette {
@@ -38,9 +42,37 @@ impl Palette {
         self.iris
     }
 
-    /// The 1px frame of a panel.
+    /// The 1px frame of a panel, and the cells that a meter leaves unlit.
     pub fn border(&self) -> Color {
-        self.highlight_med
+        self.line.unwrap_or(self.highlight_med)
+    }
+
+    /// The lines of the process tree.
+    pub fn branch(&self) -> Color {
+        self.line.unwrap_or(self.highlight_high)
+    }
+
+    /// This theme as it draws on `background`.
+    pub fn on(&'static self, background: Background) -> &'static Self {
+        match background {
+            Background::Theme => self,
+            Background::Terminal => OVER_TERMINAL
+                .iter()
+                .find(|theme| theme.name == self.name)
+                .unwrap_or(self),
+        }
+    }
+
+    /// Takes each faint colour one step toward the text. A bright wallpaper behind a transparent
+    /// window lifts the ground to the brightness of the highlights, and a thin line in one of
+    /// them is lost.
+    fn over_terminal(&self) -> Self {
+        Self {
+            muted: self.subtle,
+            subtle: between(self.subtle, self.text),
+            line: Some(self.muted),
+            ..*self
+        }
     }
 }
 
@@ -72,6 +104,7 @@ pub const ROSE_PINE: Palette = Palette {
     leaf: Color::Rgb(0x95, 0xb1, 0xac),
     highlight_med: Color::Rgb(0x40, 0x3d, 0x52),
     highlight_high: Color::Rgb(0x52, 0x4f, 0x67),
+    line: None,
 };
 
 /// Catppuccin Mocha, from `palette.json` of catppuccin/palette. Panels are Mantle, as its style
@@ -93,6 +126,7 @@ pub const CATPPUCCIN_MOCHA: Palette = Palette {
     leaf: Color::Rgb(0xa6, 0xe3, 0xa1),
     highlight_med: Color::Rgb(0x45, 0x47, 0x5a),
     highlight_high: Color::Rgb(0x58, 0x5b, 0x70),
+    line: None,
 };
 
 /// Tokyo Night, from the night colours of folke/tokyonight.nvim. Muted is `dark5` and not the
@@ -114,6 +148,7 @@ pub const TOKYO_NIGHT: Palette = Palette {
     leaf: Color::Rgb(0x9e, 0xce, 0x6a),
     highlight_med: Color::Rgb(0x3b, 0x42, 0x61),
     highlight_high: Color::Rgb(0x41, 0x48, 0x68),
+    line: None,
 };
 
 /// Gruvbox Dark, from the bright colours of morhetz/gruvbox. Panels are `dark0_soft`, because the
@@ -135,6 +170,7 @@ pub const GRUVBOX_DARK: Palette = Palette {
     leaf: Color::Rgb(0xb8, 0xbb, 0x26),
     highlight_med: Color::Rgb(0x50, 0x49, 0x45),
     highlight_high: Color::Rgb(0x66, 0x5c, 0x54),
+    line: None,
 };
 
 /// Nord, from nordtheme/vim. Panels share `nord0` with the screen, because the red is too weak on
@@ -157,7 +193,17 @@ pub const NORD: Palette = Palette {
     leaf: Color::Rgb(0xa3, 0xbe, 0x8c),
     highlight_med: Color::Rgb(0x43, 0x4c, 0x5e),
     highlight_high: Color::Rgb(0x4c, 0x56, 0x6a),
+    line: None,
 };
+
+fn between(a: Color, b: Color) -> Color {
+    match (a, b) {
+        (Color::Rgb(r, g, b), Color::Rgb(r2, g2, b2)) => {
+            Color::Rgb(r.midpoint(r2), g.midpoint(g2), b.midpoint(b2))
+        }
+        _ => a,
+    }
+}
 
 /// Every theme, in the order of the key that goes to the next one.
 pub const THEMES: [&Palette; 5] = [
@@ -167,6 +213,9 @@ pub const THEMES: [&Palette; 5] = [
     &GRUVBOX_DARK,
     &NORD,
 ];
+
+static OVER_TERMINAL: LazyLock<[Palette; THEMES.len()]> =
+    LazyLock::new(|| THEMES.map(Palette::over_terminal));
 
 pub fn named(name: &str) -> Option<&'static Palette> {
     THEMES.into_iter().find(|theme| theme.name == name)
@@ -228,9 +277,42 @@ mod tests {
     #[test]
     fn an_idle_process_is_quieter_than_a_busy_one_in_every_theme() {
         for theme in THEMES {
-            let on_panel = |colour| contrast(colour, theme.surface);
-            let steps = [theme.muted, theme.subtle, theme.text].map(on_panel);
-            assert!(steps.is_sorted(), "{}: {steps:?}", theme.name);
+            for background in [Background::Terminal, Background::Theme] {
+                let palette = theme.on(background);
+                let on_panel = |colour| contrast(colour, palette.surface);
+                let steps = [palette.muted, palette.subtle, palette.text].map(on_panel);
+                assert!(
+                    steps.is_sorted_by(|quiet, busy| quiet < busy),
+                    "{} on {background:?}: {steps:?}",
+                    theme.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_faint_parts_stand_out_more_over_a_half_transparent_window() {
+        let grey = Color::Rgb(0x80, 0x80, 0x80);
+        for theme in THEMES {
+            let window = between(theme.base, grey);
+            let faint = |palette: &Palette| {
+                [
+                    ("frame", palette.border()),
+                    ("branch", palette.branch()),
+                    ("note", palette.muted),
+                    ("idle process", palette.subtle),
+                ]
+            };
+            let painted = faint(theme.on(Background::Theme));
+            let clear = faint(theme.on(Background::Terminal));
+            for ((part, before), (_, after)) in painted.into_iter().zip(clear) {
+                let (before, after) = (contrast(before, window), contrast(after, window));
+                assert!(
+                    after > before,
+                    "{part} of {}: {before:.2} to {after:.2}",
+                    theme.name
+                );
+            }
         }
     }
 }

@@ -24,7 +24,7 @@ const SPARK: usize = 10;
 pub const SPARK_FLOOR: f32 = 25.0;
 
 pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
-    let theme = app.theme;
+    let theme = app.palette();
     let view = &app.view;
     let shape = view.shown().label();
     let filter = if view.filter.is_empty() {
@@ -99,7 +99,7 @@ pub fn draw(buf: &mut Buffer, area: Rect, app: &mut App) {
             y,
             &row.branch,
             usize::from(name_width),
-            Style::new().fg(theme.highlight_high),
+            Style::new().fg(theme.branch()),
         );
         // One cell stays free after the name for the closing bracket.
         let room = usize::from(name_width.saturating_sub(branch_width + 1));
@@ -277,8 +277,8 @@ mod tests {
         let line = row(&buf, 2);
         let open = line.find('[').unwrap();
         let x = u16::try_from(line[..open].chars().count()).unwrap();
-        assert_eq!(buf[(x, 2)].fg, ROSE_PINE.muted);
-        assert_eq!(buf[(0, 0)].fg, ROSE_PINE.border());
+        assert_eq!(buf[(x, 2)].fg, app.palette().muted);
+        assert_eq!(buf[(0, 0)].fg, app.palette().border());
     }
 
     #[test]
