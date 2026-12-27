@@ -278,6 +278,11 @@ impl App {
             .map(|(_, detail)| detail)
     }
 
+    /// The colours to draw with: the theme as it is on the background.
+    pub fn palette(&self) -> &'static Palette {
+        self.theme.on(self.background)
+    }
+
     pub fn new(host: String) -> Self {
         Self {
             host,

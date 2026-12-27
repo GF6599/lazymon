@@ -31,7 +31,7 @@ pub fn level(theme: &Palette, percent: f32) -> Color {
 
 /// Draws the pane and returns where its graph is.
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
-    let theme = app.theme;
+    let theme = app.palette();
     let last = app.sample(Pane::Cpu);
     let note = last.map_or_else(String::new, |s| format!("{} · {:.1}%", app.cpu_name, s.cpu));
     let inner = pane(buf, area, app, Pane::Cpu, &note);

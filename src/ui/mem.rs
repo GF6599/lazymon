@@ -19,7 +19,7 @@ const VALUE: u16 = 7;
 
 /// Draws the pane and returns where its graph is.
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
-    let theme = app.theme;
+    let theme = app.palette();
     let last = app.sample(Pane::Mem);
     let note = last.map_or_else(String::new, |s| bytes(s.mem_total));
     let inner = pane(buf, area, app, Pane::Mem, &note);

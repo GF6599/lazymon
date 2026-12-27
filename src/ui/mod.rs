@@ -27,7 +27,7 @@ use crate::ui::widgets::{BRAILLE, SAMPLES};
 type Draw = fn(&mut Buffer, Rect, &App) -> Rect;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let theme = app.theme;
+    let theme = app.palette();
     let area = frame.area();
     frame.render_widget(Block::new().style(Style::new().bg(theme.base)), area);
     chrome::top(frame, area, app);
@@ -117,6 +117,7 @@ pub(crate) mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
+    use ratatui::layout::Margin;
 
     use super::*;
     use crate::theme::{ROSE_PINE, THEMES};
@@ -369,7 +370,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_terminal_shows_in_place_of_the_grounds_of_every_theme_and_of_nothing_else() {
+    fn the_terminal_shows_in_place_of_the_grounds_of_every_theme_and_of_no_other_ground() {
         for theme in THEMES {
             let mut app = with_processes();
             app.theme = theme;
@@ -387,12 +388,40 @@ pub(crate) mod tests {
                 app.background = Background::Terminal;
                 let screen = render(&mut app, 160, 50);
                 for (shown, wanted) in screen.content.iter().zip(&expected.content) {
-                    assert_eq!(shown, wanted, "{} with help {help}", theme.name);
+                    let cell = |cell: &ratatui::buffer::Cell| (cell.symbol().to_owned(), cell.bg);
+                    assert_eq!(cell(shown), cell(wanted), "{} with help {help}", theme.name);
                 }
                 assert_eq!(screen[(159, 49)].bg, Color::Reset, "{}", theme.name);
                 // The label of the tool is dark text on iris, and the dark is the base.
                 assert_eq!(screen[(1, 0)].fg, theme.base, "{}", theme.name);
                 assert_eq!(screen[(1, 0)].bg, theme.iris, "{}", theme.name);
+            }
+        }
+    }
+
+    #[test]
+    fn the_lines_of_a_screen_are_stronger_over_the_terminal() {
+        use crate::app::tests::{process, reading_of};
+        for theme in THEMES {
+            let mut app = App::new("test-host".into());
+            app.theme = theme;
+            app.apply(reading_of(vec![
+                process(1, None, 50.0),
+                process(2, Some(1), 40.0),
+            ]));
+            for (background, frame, branch) in [
+                (Background::Theme, theme.highlight_med, theme.highlight_high),
+                (Background::Terminal, theme.muted, theme.muted),
+            ] {
+                app.background = background;
+                let screen = render(&mut app, 160, 50);
+                let list = app.drawn(Pane::Proc).inner(Margin::new(1, 1));
+                let line = list
+                    .positions()
+                    .find(|at| screen[*at].symbol() == "└")
+                    .expect("the child has a branch");
+                assert_eq!(screen[(0, 1)].fg, frame, "{} {background:?}", theme.name);
+                assert_eq!(screen[line].fg, branch, "{} {background:?}", theme.name);
             }
         }
     }

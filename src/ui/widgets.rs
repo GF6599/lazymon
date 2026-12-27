@@ -24,7 +24,7 @@ const DOTS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x
 /// is the key that goes to the pane, and the focused pane has it in the gold bracket. A pane that
 /// shows the past says how long ago in gold, before `note` or in place of it.
 pub fn pane(buf: &mut Buffer, area: Rect, app: &App, pane: Pane, note: &str) -> Rect {
-    let theme = app.theme;
+    let theme = app.palette();
     let focused = app.focus == pane;
     let number = pane.number().to_string();
     // The blank cells before the name take the number and its bracket.
@@ -187,11 +187,7 @@ pub fn meter(buf: &mut Buffer, theme: &Palette, area: Rect, percent: f32, colour
     let colour = if percent > 85.0 { theme.love } else { colour };
     let full = ((percent / 100.0).clamp(0.0, 1.0) * f32::from(area.width)).round() as u16;
     for i in 0..area.width {
-        let fg = if i < full {
-            colour
-        } else {
-            theme.highlight_med
-        };
+        let fg = if i < full { colour } else { theme.border() };
         buf[(area.x + i, area.y)].set_symbol(METER).set_fg(fg);
     }
 }

@@ -16,7 +16,7 @@ pub fn graph_colours(theme: &Palette) -> Vec<Color> {
 
 /// Draws the pane and returns where its graph is.
 pub fn draw(buf: &mut Buffer, area: Rect, app: &App) -> Rect {
-    let theme = app.theme;
+    let theme = app.palette();
     let inner = pane(buf, area, app, Pane::Gpu, &app.gpu_name);
     let Some(last) = app.sample(Pane::Gpu) else {
         return Rect::default();

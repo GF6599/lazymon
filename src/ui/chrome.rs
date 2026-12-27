@@ -77,7 +77,7 @@ fn right(theme: &Palette, segments: &[Segment]) -> Line<'static> {
 }
 
 pub fn top(frame: &mut Frame, area: Rect, app: &App) {
-    let theme = app.theme;
+    let theme = app.palette();
     let row = Rect { height: 1, ..area };
     let mut marks = vec![
         Segment::new("{lazymon}", theme.base, theme.iris).bold(),
@@ -131,7 +131,7 @@ fn uptime(seconds: u64) -> String {
 }
 
 pub fn keys(frame: &mut Frame, area: Rect, app: &App) {
-    let theme = app.theme;
+    let theme = app.palette();
     if area.height == 0 {
         return;
     }
