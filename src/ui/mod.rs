@@ -16,11 +16,11 @@ mod widgets;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::widgets::Block;
 
 use crate::app::{App, Pane};
-use crate::theme::Palette;
+use crate::theme::{Background, Palette};
 use crate::ui::widgets::{BRAILLE, SAMPLES};
 
 /// How a graph pane draws itself. It returns where its graph is.
@@ -76,6 +76,20 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if let crate::app::Mode::Help(page) = &mut app.mode {
         keys::draw(frame.buffer_mut(), theme, area, page);
     }
+    if app.background == Background::Terminal {
+        clear_grounds(frame.buffer_mut(), theme);
+    }
+}
+
+/// Gives each cell on the base or the surface of `theme` the terminal's own background. It runs
+/// after every pane, so a new pane needs no rule of its own. The other grounds carry a meaning,
+/// such as the band of a group, and stay.
+fn clear_grounds(buf: &mut Buffer, theme: &Palette) {
+    for cell in &mut buf.content {
+        if [theme.base, theme.surface].contains(&cell.bg) {
+            cell.set_bg(Color::Reset);
+        }
+    }
 }
 
 /// Marks the cell that holds the sample `back` before the newest one, from the top of the graph
@@ -105,7 +119,7 @@ pub(crate) mod tests {
     use ratatui::buffer::Buffer;
 
     use super::*;
-    use crate::theme::ROSE_PINE;
+    use crate::theme::{ROSE_PINE, THEMES};
 
     pub fn render(app: &mut App, width: u16, height: u16) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -294,7 +308,7 @@ pub(crate) mod tests {
         );
         // The pane ends at column 79, and two samples take one cell.
         assert_eq!(screen[(77, 19)].bg, ROSE_PINE.highlight_high);
-        assert_eq!(screen[(76, 19)].bg, ROSE_PINE.surface);
+        assert_eq!(screen[(76, 19)].bg, Color::Reset);
     }
 
     #[test]
@@ -338,6 +352,7 @@ pub(crate) mod tests {
             ]
         };
         let mut app = with_history(60);
+        app.background = Background::Theme;
         app.theme = &NORD;
         for help in [false, true] {
             if help {
@@ -349,6 +364,35 @@ pub(crate) mod tests {
                 for colour in [cell.fg, cell.bg] {
                     assert!(!colours(&ROSE_PINE).contains(&colour), "{cell:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_terminal_shows_in_place_of_the_grounds_of_every_theme_and_of_nothing_else() {
+        for theme in THEMES {
+            let mut app = with_processes();
+            app.theme = theme;
+            for help in [false, true] {
+                if help {
+                    key(&mut app, KeyCode::Char('?'));
+                }
+                app.background = Background::Theme;
+                let mut expected = render(&mut app, 160, 50);
+                for cell in &mut expected.content {
+                    if [theme.base, theme.surface].contains(&cell.bg) {
+                        cell.set_bg(Color::Reset);
+                    }
+                }
+                app.background = Background::Terminal;
+                let screen = render(&mut app, 160, 50);
+                for (shown, wanted) in screen.content.iter().zip(&expected.content) {
+                    assert_eq!(shown, wanted, "{} with help {help}", theme.name);
+                }
+                assert_eq!(screen[(159, 49)].bg, Color::Reset, "{}", theme.name);
+                // The label of the tool is dark text on iris, and the dark is the base.
+                assert_eq!(screen[(1, 0)].fg, theme.base, "{}", theme.name);
+                assert_eq!(screen[(1, 0)].bg, theme.iris, "{}", theme.name);
             }
         }
     }

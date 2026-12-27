@@ -44,6 +44,16 @@ impl Palette {
     }
 }
 
+/// What shows behind the panels and between them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Background {
+    /// The terminal's own background, so a transparent terminal stays transparent.
+    #[default]
+    Terminal,
+    /// The base and the surface of the theme.
+    Theme,
+}
+
 pub const ROSE_PINE: Palette = Palette {
     name: "rose-pine",
     base: Color::Rgb(0x19, 0x17, 0x24),

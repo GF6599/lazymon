@@ -1,4 +1,4 @@
-//! The config file, `~/.config/lazymon/config.toml`. It holds the theme.
+//! The config file, `~/.config/lazymon/config.toml`. It holds the theme and the background.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -6,9 +6,25 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use toml_edit::{DocumentMut, Item, Value};
 
-use crate::theme::{self, Palette, ROSE_PINE, THEMES};
+use crate::theme::{self, Background, Palette, ROSE_PINE, THEMES};
 
 const THEME: &str = "theme";
+const BACKGROUND: &str = "background";
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Config {
+    pub theme: &'static Palette,
+    pub background: Background,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            theme: &ROSE_PINE,
+            background: Background::default(),
+        }
+    }
+}
 
 /// Where the config file is: under `$XDG_CONFIG_HOME`, or under `~/.config`.
 pub fn path() -> Option<PathBuf> {
@@ -19,16 +35,24 @@ pub fn path() -> Option<PathBuf> {
         .map(|config| config.join("lazymon").join("config.toml"))
 }
 
-/// The theme that the file at `path` names, or the default one when there is no file.
-pub fn load(path: &Path) -> io::Result<&'static Palette> {
+/// The settings of the file at `path`, or the defaults when there is no file.
+pub fn load(path: &Path) -> io::Result<Config> {
     let file = read(path)?;
-    let Some(theme) = file.get(THEME) else {
-        return Ok(&ROSE_PINE);
-    };
-    theme.as_str().and_then(theme::named).ok_or_else(|| {
-        let names = THEMES.map(|theme| theme.name).join(", ");
-        invalid(path, format!("the theme must be one of {names}"))
-    })
+    let mut config = Config::default();
+    if let Some(theme) = file.get(THEME) {
+        config.theme = theme.as_str().and_then(theme::named).ok_or_else(|| {
+            let names = THEMES.map(|theme| theme.name).join(", ");
+            invalid(path, format!("the theme must be one of {names}"))
+        })?;
+    }
+    if let Some(background) = file.get(BACKGROUND) {
+        config.background = match background.as_str() {
+            Some("terminal") => Background::Terminal,
+            Some("theme") => Background::Theme,
+            _ => return Err(invalid(path, "the background must be terminal or theme")),
+        };
+    }
+    Ok(config)
 }
 
 /// Writes the name of `theme` to the file at `path`, and keeps the comments of the file.
@@ -71,7 +95,10 @@ fn read(path: &Path) -> io::Result<DocumentMut> {
         Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
     };
     let file: DocumentMut = text.parse().map_err(|e| invalid(path, e))?;
-    if let Some((key, _)) = file.iter().find(|(key, _)| *key != THEME) {
+    if let Some((key, _)) = file
+        .iter()
+        .find(|(key, _)| ![THEME, BACKGROUND].contains(key))
+    {
         return Err(invalid(path, format!("unknown key `{key}`")));
     }
     Ok(file)
@@ -127,13 +154,32 @@ mod tests {
     fn a_saved_theme_loads_at_the_next_start() {
         let folder = Folder::new();
         let path = folder.config();
-        assert_eq!(load(&path).unwrap(), &ROSE_PINE);
+        assert_eq!(load(&path).unwrap(), Config::default());
         for theme in [&NORD, &TOKYO_NIGHT] {
             save(&path, theme).unwrap();
-            assert_eq!(load(&path).unwrap(), theme);
+            assert_eq!(load(&path).unwrap().theme, theme);
         }
         let files = std::fs::read_dir(path.parent().unwrap()).unwrap();
         assert_eq!(files.count(), 1, "the part file stays");
+    }
+
+    #[test]
+    fn the_file_chooses_the_background_and_a_saved_theme_keeps_it() {
+        let folder = Folder::new();
+        for (text, background) in [
+            ("", Background::Terminal),
+            ("background = \"terminal\"\n", Background::Terminal),
+            ("background = \"theme\"\n", Background::Theme),
+        ] {
+            let path = folder.write(text);
+            assert_eq!(load(&path).unwrap().background, background, "{text}");
+            save(&path, &NORD).unwrap();
+            let saved = Config {
+                theme: &NORD,
+                background,
+            };
+            assert_eq!(load(&path).unwrap(), saved, "{text}");
+        }
     }
 
     #[test]
@@ -161,13 +207,13 @@ mod tests {
                     ready.wait();
                     for _ in 0..8 {
                         save(path, theme).unwrap();
-                        let chosen = load(path).unwrap();
+                        let chosen = load(path).unwrap().theme;
                         assert!(choices.contains(&chosen));
                     }
                 });
             }
         });
-        let chosen = load(&path).unwrap();
+        let chosen = load(&path).unwrap().theme;
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             format!("# my colours\ntheme = \"{}\"\n", chosen.name)
@@ -183,7 +229,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, &path).unwrap();
         save(&path, &NORD).unwrap();
         assert!(path.is_symlink());
-        assert_eq!(load(&target).unwrap(), &NORD);
+        assert_eq!(load(&target).unwrap().theme, &NORD);
     }
 
     #[test]
@@ -192,6 +238,8 @@ mod tests {
         for (text, reason) in [
             ("theme = \"dracula\"", "one of rose-pine, catppuccin-mocha"),
             ("theme = 3", "one of rose-pine"),
+            ("background = \"clear\"", "must be terminal or theme"),
+            ("background = true", "must be terminal or theme"),
             ("colour = \"nord\"", "unknown key `colour`"),
             ("theme = ", "config.toml"),
         ] {

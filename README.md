@@ -74,9 +74,12 @@ The arrow keys work as `h` `j` `k` `l`, and `PageUp`, `PageDown`, `Home` and `En
 
 ```toml
 theme = "nord"
+background = "theme"  # terminal or theme. Absent: terminal
 ```
 
-A file with an unknown theme or an unknown key stops lazymon at startup with a message that names the problem.
+The terminal's own background shows behind the panels, so a transparent terminal stays transparent. `background = "theme"` paints the background of the theme in its place. Every theme is dark, so set it when your terminal has a light background. The bands of the groups, the labels of the bars and the line that marks a moment on a graph are painted either way.
+
+A file with an unknown theme, an unknown background or an unknown key stops lazymon at startup with a message that names the problem.
 
 ## How it reads the machine
 
