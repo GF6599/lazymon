@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use ratatui::layout::{Position, Rect};
 
 use crate::sample::{Detail, HISTORY, History, Process, Reading, Sample};
-use crate::theme::{self, Palette, ROSE_PINE};
+use crate::theme::{self, Background, Palette, ROSE_PINE};
 use crate::tree::{self, Key, Load, Row, View};
 
 /// How often the monitor takes a sample and redraws.
@@ -212,6 +212,7 @@ pub struct App {
     lines: HashMap<(u32, u64), Samples>,
     pub view: View,
     pub theme: &'static Palette,
+    pub background: Background,
     /// Whether the reader chose `theme` since the loop last saved it.
     pub save_theme: bool,
     pub shown: Shown,
@@ -289,6 +290,7 @@ impl App {
             lines: HashMap::new(),
             view: View::default(),
             theme: &ROSE_PINE,
+            background: Background::default(),
             save_theme: false,
             shown: Shown::default(),
             focus: Pane::Proc,

@@ -3,7 +3,7 @@
 //! ```text
 //! main ─► run() ─► loop { draw → wait for a key or the next sample → apply }
 //!              ├── app    State: the samples, the selection, the focus
-//!              ├── config Keeps the theme between starts
+//!              ├── config Reads the settings and keeps the theme between starts
 //!              ├── gpu    Reads the Apple silicon GPU from the I/O registry
 //!              ├── ps     Reads the processes that the system hides from sysinfo
 //!              ├── sample Reads the machine and keeps the history
@@ -42,10 +42,10 @@ fn main() {
 fn run() -> std::io::Result<()> {
     // The config and the sampler come before the terminal opens, so an error prints on a normal
     // screen.
-    let config = config::path();
-    let theme = match &config {
+    let config_path = config::path();
+    let config::Config { theme, background } = match &config_path {
         Some(path) => config::load(path)?,
-        None => &theme::ROSE_PINE,
+        None => config::Config::default(),
     };
     let mut sampler = sample::Sampler::new()
         .map_err(|e| std::io::Error::other(format!("cannot read the system: {e}")))?;
@@ -74,6 +74,7 @@ fn run() -> std::io::Result<()> {
         let host = sysinfo::System::host_name().unwrap_or_else(|_| "localhost".into());
         let mut app = app::App::new(host);
         app.theme = theme;
+        app.background = background;
         app.cpu_name = sampler.cpu_name().to_owned();
         app.disk_name = sampler.disk_name().to_owned();
         app.gpu_name = gpu::model().unwrap_or_default();
@@ -98,7 +99,7 @@ fn run() -> std::io::Result<()> {
                 }
             }
             if std::mem::take(&mut app.save_theme)
-                && let Some(path) = &config
+                && let Some(path) = &config_path
                 && let Err(e) = config::save(path, app.theme)
             {
                 app.notice = Some(format!("theme not saved: {e}"));
